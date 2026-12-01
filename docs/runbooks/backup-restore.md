@@ -3,7 +3,9 @@
 Los comandos usan el stack de `docker-compose.yml` (`docker compose exec`). En producción
 usa los mecanismos del proveedor gestionado (snapshots, PITR) y sustituye host,
 credenciales y rutas. Los backups deben guardarse cifrados, fuera del host de origen,
-con retención definida y verificación periódica de restauración.
+con retención definida y verificación periódica de restauración. La topología HA de
+referencia está en [k8s/production-ha/](../../k8s/production-ha/README.md); no es un
+manifiesto aplicado ni evidencia de un clúster probado.
 
 | Dependencia | Qué contiene | Criticidad | Estrategia |
 |---|---|---|---|
@@ -11,9 +13,39 @@ con retención definida y verificación periódica de restauración.
 | NATS JetStream | Eventos aceptados (`202`) aún no persistidos (`EVENTS`) y DLQ (`EVENTS_DLQ`) | Alta mientras haya backlog | `nats backup stream` + réplicas `NATS_STREAM_REPLICAS=3` |
 | Redis | Resumen derivado y marcas de deduplicación (TTL 7 días) | Baja: reconstruible | AOF (`--appendonly yes`) + snapshot RDB |
 
-Verificado en local (Docker Compose, proyecto aislado): restore de PostgreSQL con
-660/660 filas y 5/5 migraciones; restore de `EVENTS_DLQ` con 6/6 mensajes; AOF de Redis
-reescrito con estado `ok`.
+Los resultados de referencia locales previos (Docker Compose) no demuestran PITR,
+failover gestionado ni HA multi-nodo. Registra los resultados del entorno real de cada
+simulacro; no extrapoles las mediciones de Compose a producción.
+
+## Simulacro automatizado de backup/restore de PostgreSQL
+
+`scripts/resilience/backup-restore.ps1` crea un dump custom-format, restaura en una
+base temporal única desde el archivo guardado en el host, y valida los probes y el
+número de migraciones. Requiere Docker
+Compose, PowerShell y un backend conectado a la base del proyecto. **Solo ejecútalo en
+staging desechable**: escribe dos eventos de prueba en `analytics`. Pasa la API key por
+el entorno o por `-ApiKey`; el valor no se imprime ni se guarda en el informe. Para que
+la comparación sea determinista, pausa el tráfico de prueba ajeno a esos dos eventos
+durante la ejecución.
+
+```powershell
+docker compose up -d
+./scripts/resilience/backup-restore.ps1 -AcknowledgeStaging -ApiKey $env:API_KEY
+```
+
+El script mantiene el dump y un informe JSON bajo `$env:TEMP\analytics-backup-restore`.
+El informe registra filas no restauradas y el intervalo entre el probe recuperado y el
+probe posterior al backup que falta; esto es un RPO observado acotado por los probes,
+no una garantía. El RTO reportado mide solo restauración y verificación de PostgreSQL,
+no el restablecimiento completo de la API. La base temporal se elimina al terminar;
+`-KeepRestoreDatabase` permite inspección manual. Si falla la restauración, el script
+falla explícitamente y no presenta el simulacro como satisfactorio.
+
+En un simulacro aislado de Docker Compose el 2026-12-01 se verificó la restauración
+desde el archivo guardado: el probe anterior estaba presente, el posterior ausente y
+se restauraron 5/5 migraciones. El intervalo observado entre probes fue 0,836 s y el
+restore más verificación tardó 1,685 s. Son valores de esa ejecución local, no RPO/RTO
+de producción ni una prueba de PITR.
 
 ## PostgreSQL
 
@@ -106,7 +138,13 @@ Si Redis se pierde sin backup:
 
 ## Simulacro periódico (recomendado: trimestral)
 
-1. Restaurar PostgreSQL en una base aislada y comparar conteos por tenant.
-2. Restaurar `EVENTS_DLQ` en un servidor NATS de pruebas.
-3. Ejecutar `scripts/resilience/outage.ps1` contra un entorno de staging.
-4. Registrar RTO/RPO medidos y actualizar este runbook.
+1. Ejecutar el script automatizado en staging y guardar su informe junto al registro
+   operativo del simulacro.
+2. Restaurar PostgreSQL en una base aislada y comparar conteos por tenant; para
+   recuperación ante corrupción o pérdida regional, restaurar a un PITR seleccionado.
+3. Restaurar `EVENTS_DLQ` en un servidor NATS de pruebas.
+4. Ejecutar `scripts/resilience/outage.ps1` contra un entorno de staging.
+5. Ejecutar una prueba de failover con un nodo NATS detenido en el clúster de tres
+   nodos y una prueba de promoción/PITR PostgreSQL en el servicio gestionado.
+6. Registrar entorno, backup/PITR de origen, RTO/RPO medidos y limitaciones. Los pasos
+   5 no se han validado con infraestructura real en este repositorio.

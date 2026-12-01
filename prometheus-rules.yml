@@ -61,6 +61,7 @@ groups:
         labels:
           severity: critical
           slo: availability
+          team: platform
         annotations:
           summary: "La ingesta consume el presupuesto de error 14.4x más rápido de lo permitido"
           description: "Errores 5xx en /api/events: {{ $value | humanizePercentage }} (1h)."
@@ -74,6 +75,7 @@ groups:
         labels:
           severity: warning
           slo: availability
+          team: platform
         annotations:
           summary: "La ingesta consume el presupuesto de error 6x más rápido de lo permitido"
           runbook: "docs/slo.md"
@@ -84,6 +86,7 @@ groups:
         labels:
           severity: warning
           slo: latency
+          team: platform
         annotations:
           summary: "p95 de POST /api/events por encima de 200 ms"
           description: "p95 actual: {{ $value | humanizeDuration }}."
@@ -97,6 +100,7 @@ groups:
         labels:
           severity: critical
           slo: event-loss
+          team: platform
         annotations:
           summary: "Más del 0,1 % de los eventos publicados no aparece como consumido, en DLQ ni en backlog"
           runbook: "docs/slo.md"
@@ -107,6 +111,7 @@ groups:
         labels:
           severity: critical
           slo: event-loss
+          team: platform
         annotations:
           summary: "No se pueden publicar mensajes en la DLQ; los mensajes fallidos se reintentan sin poder aislarse"
           runbook: "docs/runbooks/dlq.md"
@@ -121,6 +126,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          team: platform
         annotations:
           summary: "Analytics HTTP 5xx rate above 1%"
           runbook: "docs/runbooks/service-overview.md"
@@ -130,6 +136,7 @@ groups:
         for: 2m
         labels:
           severity: critical
+          team: platform
         annotations:
           summary: "Prometheus no puede hacer scrape de una réplica del backend"
           runbook: "docs/runbooks/service-overview.md"
@@ -139,6 +146,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          team: platform
         annotations:
           summary: "DLQ backlog exceeds 100 messages"
           runbook: "docs/runbooks/dlq.md"
@@ -148,6 +156,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          team: platform
         annotations:
           summary: "NATS consumer backlog is high"
           runbook: "docs/runbooks/nats.md"
@@ -157,6 +166,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          team: platform
         annotations:
           summary: "Analytics PostgreSQL circuit breaker is open"
           runbook: "docs/runbooks/database.md"
@@ -170,6 +180,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          team: platform
         annotations:
           summary: "Parquet exporter has not succeeded for one hour"
           runbook: "docs/runbooks/export.md"

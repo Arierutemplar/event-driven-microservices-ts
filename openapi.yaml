@@ -76,3 +76,130 @@ paths:
       responses:
         "200": {description: Metrics for the authorized tenant}
         "401": {description: Missing or invalid API key}
+  /api/dlq:
+    get:
+      summary: Inspect the global dead-letter queue
+      description: Requires viewer, operator or admin. Results may contain data from any tenant.
+      security:
+        - AdminBearer: []
+        - LegacyAdminKey: []
+      parameters:
+        - in: query
+          name: seq
+          description: Return a single message including its body.
+          schema: {type: integer, minimum: 1}
+        - in: query
+          name: limit
+          schema: {type: integer, minimum: 0, description: Values above 1000 are capped at 1000.}
+        - in: query
+          name: after
+          schema: {type: integer, minimum: 0}
+        - in: query
+          name: reason
+          schema: {type: string}
+      responses:
+        "200":
+          description: A DLQ message or a list of messages and global statistics.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/DeadLetter"
+                  - type: object
+                    required: [stats, messages]
+                    properties:
+                      stats: {type: object}
+                      messages:
+                        type: array
+                        items: {$ref: "#/components/schemas/DeadLetter"}
+        "400": {description: Invalid query}
+        "401": {description: Invalid or missing administrative credentials}
+        "403": {description: Insufficient role}
+        "404": {description: Message not found}
+        "429": {description: Administrative rate limit exceeded}
+        "503": {description: Administrative access or NATS unavailable}
+  /api/dlq/redrive:
+    post:
+      summary: Re-drive global dead-letter messages
+      description: Requires operator or admin. An explicit selector is required.
+      security:
+        - AdminBearer: []
+        - LegacyAdminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              anyOf:
+                - required: [seqs]
+                  properties:
+                    seqs: {type: array, minItems: 1}
+                - required: [reason]
+                  properties:
+                    reason: {type: string, minLength: 1}
+                - required: [all]
+                  properties:
+                    all: {type: boolean, enum: [true]}
+              properties:
+                seqs:
+                  type: array
+                  items: {type: integer, minimum: 1}
+                reason: {type: string}
+                all: {type: boolean}
+                limit: {type: integer, minimum: 0, description: Values above 5000 are capped at 5000.}
+                dry_run: {type: boolean}
+      responses:
+        "200":
+          description: Completed operation or dry run.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RedriveResult"}
+        "207":
+          description: Partial failure; inspect the result.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RedriveResult"}
+        "400": {description: Invalid request or missing selector}
+        "401": {description: Invalid or missing administrative credentials}
+        "403": {description: Insufficient role}
+        "429": {description: Administrative rate limit exceeded}
+        "500": {description: Re-drive failed; the response may contain a partial result.}
+        "503": {description: Administrative access or NATS unavailable}
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: OIDC-issued access token for the configured administrative audience.
+    LegacyAdminKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Accepted only when ADMIN_API_KEY_ENABLED=true.
+  schemas:
+    DeadLetter:
+      type: object
+      required: [seq, reason]
+      properties:
+        seq: {type: integer}
+        reason: {type: string}
+        tenant_id: {type: string}
+        event_id: {type: string}
+        body_preview: {type: string}
+        body: {type: string}
+    RedriveResult:
+      type: object
+      required: [matched, republished, duplicates, failed, delete_failed, truncated, dry_run]
+      properties:
+        matched: {type: integer}
+        republished: {type: integer}
+        duplicates: {type: integer}
+        failed: {type: integer}
+        delete_failed: {type: integer}
+        truncated: {type: boolean}
+        dry_run: {type: boolean}
+        seqs: {type: array, items: {type: integer}}
+        first_error: {type: string}

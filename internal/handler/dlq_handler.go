@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Arierutemplar/event-driven-microservices-ts/internal/domain"
+	"github.com/Arierutemplar/event-driven-microservices-ts/internal/middleware"
 )
 
 const (
@@ -54,6 +55,7 @@ func (h *DLQHandler) List(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "seq inválido", http.StatusBadRequest)
 			return
 		}
+		middleware.SetAdminAuditResource(r.Context(), "dlq/seq/"+strconv.FormatUint(seq, 10))
 		d, err := h.mgr.Get(ctx, seq)
 		if err != nil {
 			h.fail(w, err)
@@ -130,6 +132,15 @@ func (h *DLQHandler) Redrive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	selection := "all"
+	if len(req.Seqs) > 0 && req.Reason != "" {
+		selection = "sequences+reason"
+	} else if len(req.Seqs) > 0 {
+		selection = "sequences"
+	} else if req.Reason != "" {
+		selection = "reason"
+	}
+	middleware.SetAdminAuditRedrive(r.Context(), selection, len(req.Seqs), req.DryRun)
 
 	slog.Info("dlq: re-drive solicitado", "remote", r.RemoteAddr, "seqs", len(req.Seqs),
 		"reason", req.Reason, "all", req.All, "limit", req.Limit, "dry_run", req.DryRun)
@@ -137,6 +148,7 @@ func (h *DLQHandler) Redrive(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), redriveTimeout)
 	defer cancel()
 	res, err := h.mgr.Redrive(ctx, domain.DLQFilter{Seqs: req.Seqs, Reason: req.Reason}, req.Limit, req.DryRun)
+	middleware.SetAdminAuditRedriveResult(r.Context(), res.Matched, res.Republished, res.Failed+res.DeleteFailed)
 	if err != nil {
 		slog.Error("dlq: re-drive terminó con error", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "result": res})

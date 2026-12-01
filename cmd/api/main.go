@@ -153,6 +153,17 @@ func main() {
 	}
 }
 
+func redriveWriteDeadline(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(135 * time.Second)); err != nil {
+			slog.ErrorContext(r.Context(), "no se pudo configurar el plazo de escritura del re-drive", "error", err)
+			http.Error(w, "re-drive no disponible", http.StatusInternalServerError)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // run compone las dependencias, sirve HTTP y ejecuta el apagado ordenado. Devuelve error en
 // lugar de abortar para que los defer de limpieza se ejecuten.
 func run() error {
@@ -160,6 +171,7 @@ func run() error {
 	if err := loadConfiguration(); err != nil {
 		return fmt.Errorf("configuración: %w", err)
 	}
+
 	traceCtx, traceCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	shutdownTracing, err := observability.InitTracing(traceCtx)
 	traceCancel()
@@ -410,16 +422,34 @@ func run() error {
 	http.HandleFunc("/api/events/history", observability.Instrument("/api/events/history", tenantAuth.Read(analyticsHandler.HandleHistory)))
 	http.HandleFunc("/api/metrics", observability.Instrument("/api/metrics", tenantAuth.Read(analyticsHandler.HandleSummary)))
 	http.Handle("/metrics", middleware.APIKey(os.Getenv("API_KEY"))(promhttp.Handler()))
-	// Operaciones de DLQ: solo administrador (falla cerrado sin API_KEY) y con limitador propio y estricto
+	// Operaciones de DLQ: OIDC/RBAC o compatibilidad explícita con API_KEY.
 	var dlqMgr domain.DLQManager
 	if qc != nil {
 		dlqMgr = qc.DLQ()
 	}
 	dlqH := handler.NewDLQHandler(dlqMgr)
 	adminLimiter := middleware.NewRateLimiter(2, 5, stopLimiter)
-	admin := middleware.AdminOnly(os.Getenv("API_KEY"))
-	http.HandleFunc("/api/dlq", observability.Instrument("/api/dlq", adminLimiter.Limit(admin(http.HandlerFunc(dlqH.List)).ServeHTTP)))
-	http.HandleFunc("/api/dlq/redrive", observability.Instrument("/api/dlq/redrive", adminLimiter.Limit(admin(http.HandlerFunc(dlqH.Redrive)).ServeHTTP)))
+	legacyAdmin, err := strconv.ParseBool(envString("ADMIN_API_KEY_ENABLED", "false"))
+	if err != nil {
+		return fmt.Errorf("ADMIN_API_KEY_ENABLED inválido: %w", err)
+	}
+	oidcCtx, cancelOIDC := context.WithTimeout(rootCtx, 15*time.Second)
+	admin, err := middleware.NewAdminAuth(oidcCtx, middleware.AdminConfig{
+		Issuer:         os.Getenv("OIDC_ISSUER"),
+		Audience:       os.Getenv("OIDC_AUDIENCE"),
+		LegacyAPIKey:   os.Getenv("API_KEY"),
+		AllowLegacyKey: legacyAdmin,
+		RequireHTTPS:   strings.EqualFold(os.Getenv("ENVIRONMENT"), "production"),
+	}, os.Stdout)
+	cancelOIDC()
+	if err != nil {
+		return fmt.Errorf("autenticación administrativa: %w", err)
+	}
+	if !admin.Enabled() {
+		slog.Warn("endpoints administrativos deshabilitados: configura OIDC o habilita compatibilidad explícita")
+	}
+	http.HandleFunc("/api/dlq", observability.Instrument("/api/dlq", admin.Audit("dlq.list", "/api/dlq", adminLimiter.Limit(admin.Authorize(middleware.RoleViewer, dlqH.List)))))
+	http.HandleFunc("/api/dlq/redrive", observability.Instrument("/api/dlq/redrive", admin.Audit("dlq.redrive", "/api/dlq/redrive", adminLimiter.Limit(admin.Authorize(middleware.RoleOperator, redriveWriteDeadline(dlqH.Redrive))))))
 	http.HandleFunc("/ws", wsAuth(wsHandler.HandleConnections))
 	if wsTicketer != nil {
 		http.HandleFunc("/api/ws-ticket", observability.Instrument("/api/ws-ticket", limiter.Limit(tenantAuth.Read(wsTicketer.IssueHandler()))))

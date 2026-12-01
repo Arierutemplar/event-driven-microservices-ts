@@ -16,6 +16,7 @@ func TestProductionConfiguration(t *testing.T) {
 		"CORS_ALLOWED_ORIGINS": "https://app.example",
 		"WS_ALLOWED_ORIGINS":   "https://app.example",
 		"TRUSTED_PROXY_CIDRS":  "10.0.0.0/8",
+		"NATS_STREAM_REPLICAS": "3",
 		"S3_ENDPOINT":          "",
 		"OTEL_TRACING_ENABLED": "false",
 	}
@@ -34,6 +35,7 @@ func TestProductionConfiguration(t *testing.T) {
 		{"WS_TICKET_SECRET", "short"},
 		{"POSTGRES_SSLMODE", "require"},
 		{"NATS_URL", "nats://server:4222"},
+		{"NATS_STREAM_REPLICAS", "1"},
 		{"REDIS_URL", "rediss://server:6379"},
 		{"WS_ALLOWED_ORIGINS", "https://app.example,*"},
 		{"CORS_ALLOWED_ORIGINS", "http://app.example"},

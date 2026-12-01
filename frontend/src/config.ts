@@ -1,5 +1,19 @@
 const env = import.meta.env;
 
+type RuntimeConfig = {
+  API_URL?: string;
+  WS_URL?: string;
+  WS_TICKET_URL?: string;
+};
+
+declare global {
+  interface Window {
+    __ANALYTICS_CONFIG__?: RuntimeConfig;
+  }
+}
+
+const runtimeConfig = typeof window === "undefined" ? {} : window.__ANALYTICS_CONFIG__ ?? {};
+
 /** Añade ?token=… a la URL del WebSocket (los navegadores no pueden fijar cabeceras en `new WebSocket`). */
 function withToken(raw: string, token: string | undefined): string {
   if (!token) return raw;
@@ -20,10 +34,11 @@ export const WS_TOKEN: string | undefined = env.VITE_WS_TOKEN || undefined;
  * efímero ligado a un tenant (POST /api/ws-ticket). Si está definido, se ignora VITE_WS_TOKEN y el
  * bundle no contiene ningún secreto de WebSocket.
  */
-export const WS_TICKET_URL: string | undefined = env.VITE_WS_TICKET_URL || undefined;
-const BASE_WS_URL: string = env.VITE_WS_URL ?? "ws://localhost:8080/ws";
+export const WS_TICKET_URL: string | undefined =
+  runtimeConfig.WS_TICKET_URL ?? (env.VITE_WS_TICKET_URL || undefined);
+const BASE_WS_URL: string = runtimeConfig.WS_URL ?? env.VITE_WS_URL ?? "ws://localhost:8080/ws";
 export const WS_URL: string = WS_TICKET_URL ? BASE_WS_URL : withToken(BASE_WS_URL, WS_TOKEN);
-export const API_URL: string = (env.VITE_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
+export const API_URL: string = (runtimeConfig.API_URL ?? env.VITE_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
 export const API_KEY: string | undefined = env.VITE_API_KEY || undefined;
 
 /** Credenciales de ingesta (POST /api/events): clave de tenant y tenant opcional. */

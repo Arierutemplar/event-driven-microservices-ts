@@ -9,7 +9,7 @@ objetivos de servicio, en [slo.md](./slo.md).
 
 | Dependencia caída | Ingesta `POST /api/events` | `/ready` | Qué protege los datos | Recuperación |
 |---|---|---|---|---|
-| **NATS** | `503` (o timeout del cliente) mientras no hay conexión | `503` | Nada se acepta sin ack de JetStream: un `202` ya está en disco | Reconexión automática del cliente NATS; los clientes deben reintentar con el mismo `id` |
+| **NATS** | `503` (o timeout del cliente) mientras no hay conexión | `503` | Nada se acepta sin ack de JetStream; la protección ante pérdida de nodo depende del número de réplicas configurado | Reconexión automática del cliente NATS; los clientes deben reintentar con el mismo `id` |
 | **PostgreSQL** | Sigue devolviendo `202`: JetStream acumula el backlog | `503` | Circuit breaker: el consumer deja de hacer `Fetch`, sin gastar entregas | Semiabierto tras `DB_BREAKER_OPEN_TIMEOUT`; el backlog se drena solo |
 | **Redis** | Errores puntuales mientras Redis no responde | `503` | El consumer actualiza Redis **antes** del ack: si falla, el lote vuelve a la cola | Reconexión automática; la deduplicación por `tenant:event_id` evita conteo doble |
 
@@ -24,6 +24,11 @@ Notas de diseño:
   índice único en PostgreSQL y Redis) garantiza que no se duplique.
 - La ventana máxima de caída del consumer sin pérdida es `NATS_STREAM_MAX_AGE`
   (72 h por defecto).
+- En producción la aplicación exige `NATS_STREAM_REPLICAS=3`, que aplica a `EVENTS`,
+  `EVENTS_DLQ` y al consumer durable. Esto requiere un clúster JetStream real de tres
+  nodos con almacenamiento persistente y quorum; una réplica no tolera la pérdida de
+  su nodo. Un `202` indica que JetStream confirmó la publicación según la configuración
+  activa, pero no prueba por sí solo que exista HA.
 
 ## Prueba reproducible: `scripts/resilience/outage.ps1`
 
@@ -65,6 +70,25 @@ Son resultados de un equipo de desarrollo con un solo nodo por dependencia: demu
 la ausencia de pérdida ante caídas transitorias, no la capacidad ni la alta
 disponibilidad de producción.
 
+Otra ejecución aislada el 2026-12-01 detuvo cada dependencia durante 4 s: NATS,
+PostgreSQL y Redis completaron cada uno 100/100 eventos con `events_lost=0`. Hubo
+5 timeouts HTTP durante la caída de NATS y 5 durante la de Redis; los clientes
+reintentaron. Cada dependencia era de un solo nodo.
+
+### Simulacro local JetStream de tres nodos (2026-12-01)
+
+En un proyecto Docker Compose desechable se verificaron `EVENTS`, `EVENTS_DLQ` y el
+consumer durable con tres réplicas; las réplicas de `EVENTS` y del consumer estaban
+sincronizadas. Con PostgreSQL pausado, se publicaron 10 eventos que recibieron `202`
+y permanecieron pendientes. Al detener el líder de `EVENTS`, se eligió otro líder y
+se aceptaron otros 10 eventos. Tras reanudar PostgreSQL, se verificaron **20/20** filas
+mientras el líder original seguía detenido. El nodo volvió a arrancarse después.
+
+Esta ejecución local prueba un único fallo controlado, no una garantía de producción:
+no usa Kubernetes, zonas de disponibilidad, discos o red de producción y no prueba
+pérdida simultánea de nodos, recuperación ante pérdida de almacenamiento ni failover
+gestionado.
+
 ## Recuperación manual
 
 1. Identifica la dependencia con `/ready` (el cuerpo indica cuál falla) y las alertas
@@ -84,4 +108,7 @@ Runbooks específicos: [database](./runbooks/database.md), [nats](./runbooks/nat
   gestionados: requieren infraestructura real.
 - Particiones de red, latencia inyectada y caos a nivel de nodo de Kubernetes
   (por ejemplo, con Chaos Mesh o Litmus).
-- Medición de RTO/RPO reales en el entorno objetivo.
+- Mediciones reales de RTO/RPO de failover/PITR en el entorno objetivo. El simulacro
+  `scripts/resilience/backup-restore.ps1` mide en Compose el intervalo de probes no
+  recuperados y el tiempo de restore/verificación de PostgreSQL; no prueba failover
+  gestionado, RPO de JetStream ni recuperación completa del servicio.

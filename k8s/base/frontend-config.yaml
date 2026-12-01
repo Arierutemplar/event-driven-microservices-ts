@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: analytics-frontend-config
+  namespace: analytics
+data:
+  runtime-config.js: |
+    window.__ANALYTICS_CONFIG__ = {
+      API_URL: window.location.origin,
+      WS_URL: (window.location.protocol === "https:" ? "wss:" : "ws:") + "//" + window.location.host + "/ws",
+      WS_TICKET_URL: "/api/ws-ticket"
+    };

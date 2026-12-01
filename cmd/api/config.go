@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Arierutemplar/event-driven-microservices-ts/internal/secrets"
@@ -28,6 +29,10 @@ func loadConfiguration() error {
 	}
 	if !strings.EqualFold(os.Getenv("WS_AUTH_MODE"), "ticket") {
 		return fmt.Errorf("producción requiere WS_AUTH_MODE=ticket (sin token compartido en el navegador)")
+	}
+	replicas, err := strconv.Atoi(os.Getenv("NATS_STREAM_REPLICAS"))
+	if err != nil || replicas != 3 {
+		return fmt.Errorf("producción requiere NATS_STREAM_REPLICAS=3 y un clúster JetStream de tres nodos")
 	}
 	if os.Getenv("POSTGRES_SSLMODE") != "verify-full" {
 		return fmt.Errorf("producción requiere POSTGRES_SSLMODE=verify-full")

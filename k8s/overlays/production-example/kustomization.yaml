@@ -8,9 +8,13 @@ namespace: analytics-prod # CHANGE
 resources:
   - ../../base
   - ../../eso
+# Apply ../../ingress.example.yaml separately with the production namespace.
 images:
   - name: ghcr.io/arierutemplar/event-driven-microservices-ts
     newName: ghcr.io/arierutemplar/event-driven-microservices-ts # CHANGE
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # CHANGE (immutable digest)
+  - name: ghcr.io/arierutemplar/analytics-dashboard
+    newName: ghcr.io/arierutemplar/analytics-dashboard # CHANGE
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # CHANGE (immutable digest)
 patches:
   - target:
@@ -46,6 +50,13 @@ patches:
       - op: replace
         path: /spec/ingress/0/from/1/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
         value: monitoring # CHANGE
+  - target:
+      kind: NetworkPolicy
+      name: analytics-frontend-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+        value: ingress-nginx # CHANGE
   # Restrict egress to your datastore namespaces/CIDRs instead of "any destination on port X".
   - target:
       kind: NetworkPolicy

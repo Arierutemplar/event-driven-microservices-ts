@@ -1,10 +1,51 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: analytics
-  namespace: analytics
+  name: analytics-api
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # Requires an ingress-nginx controller that permits reviewed configuration snippets.
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header X-Frame-Options "DENY" always;
+      add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+      add_header Strict-Transport-Security "max-age=31536000" always;
 spec:
-  ingressClassName: REPLACE_WITH_INGRESS_CLASS
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - analytics.example.com
+      secretName: analytics-ingress-tls
+  rules:
+    - host: analytics.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: analytics-backend
+                port:
+                  number: 8080
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: analytics-backend
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: analytics-frontend
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
   tls:
     - hosts:
         - analytics.example.com
@@ -17,6 +58,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: analytics-backend
+                name: analytics-frontend
                 port:
                   number: 8080

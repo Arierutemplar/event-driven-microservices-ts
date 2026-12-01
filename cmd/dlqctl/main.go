@@ -5,8 +5,7 @@
 //	dlqctl show    <seq>
 //	dlqctl redrive (--seq 1,2,3 | --reason R | --all) [--limit N] [--dry-run] [--yes]
 //
-// Configuración (flag > variable de entorno > valor por defecto): NATS_URL, NATS_STREAM,
-// NATS_SUBJECT, NATS_DLQ_SUBJECT.
+// Configuración: DLQ_API_URL y DLQ_TOKEN_FILE (o DLQ_API_KEY_FILE para compatibilidad).
 package main
 
 import (
@@ -35,10 +34,9 @@ comandos:
   redrive   reinyecta mensajes en el subject principal
 
 opciones comunes:
-  --nats-url URL   (env NATS_URL, por defecto nats://localhost:4222)
-  --stream NAME    (env NATS_STREAM, por defecto EVENTS)
-  --subject S      (env NATS_SUBJECT, por defecto events.ingest)
-  --dlq-subject S  (env NATS_DLQ_SUBJECT, por defecto analytics.dlq)
+  --api-url URL    (env DLQ_API_URL, por defecto http://localhost:8080)
+  DLQ_TOKEN_FILE   archivo con token de acceso OIDC
+  DLQ_API_KEY_FILE archivo con API key administrativa heredada, si está habilitada
 
 Usa "dlqctl <comando> -h" para ver las opciones de cada comando.`
 
@@ -49,17 +47,14 @@ func getenv(k, def string) string {
 	return def
 }
 
-type common struct{ url, stream, subject, dlq string }
+type common struct{ url string }
 
 func (c *common) register(fs *flag.FlagSet) {
-	fs.StringVar(&c.url, "nats-url", getenv("NATS_URL", "nats://localhost:4222"), "URL de NATS")
-	fs.StringVar(&c.stream, "stream", getenv("NATS_STREAM", "EVENTS"), "stream principal")
-	fs.StringVar(&c.subject, "subject", getenv("NATS_SUBJECT", "events.ingest"), "subject principal")
-	fs.StringVar(&c.dlq, "dlq-subject", getenv("NATS_DLQ_SUBJECT", "analytics.dlq"), "subject de la DLQ")
+	fs.StringVar(&c.url, "api-url", getenv("DLQ_API_URL", "http://localhost:8080"), "URL de la API administrativa")
 }
 
-func (c *common) connect(ctx context.Context) (*queue.DLQAdmin, error) {
-	return queue.ConnectAdmin(ctx, queue.Config{URL: c.url, Stream: c.stream, Subject: c.subject, DLQSubject: c.dlq})
+func (c *common) connect() (*adminClient, error) {
+	return newAdminClient(c.url)
 }
 
 func main() { os.Exit(run(os.Args[1:])) }
@@ -108,17 +103,11 @@ func cmdList(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	a, err := c.connect(ctx)
+	a, err := c.connect()
 	if err != nil {
 		return err
 	}
-	defer closeAdmin(a)
-
-	stats, err := a.Stats(ctx)
-	if err != nil {
-		return err
-	}
-	items, err := a.List(ctx, domain.DLQFilter{AfterSeq: *after, Reason: *reason}, *limit)
+	stats, items, err := a.list(ctx, *reason, *after, *limit)
 	if err != nil {
 		return err
 	}
@@ -159,12 +148,11 @@ func cmdShow(ctx context.Context, args []string) error {
 	if err != nil || seq == 0 {
 		return fmt.Errorf("seq inválido: %q", fs.Arg(0))
 	}
-	a, err := c.connect(ctx)
+	a, err := c.connect()
 	if err != nil {
 		return err
 	}
-	defer closeAdmin(a)
-	d, err := a.Get(ctx, seq)
+	d, err := a.get(ctx, seq)
 	if err != nil {
 		return err
 	}
@@ -204,14 +192,12 @@ func cmdRedrive(ctx context.Context, args []string) error {
 		return fmt.Errorf("--limit debe ser >= 1")
 	}
 
-	a, err := c.connect(ctx)
+	a, err := c.connect()
 	if err != nil {
 		return err
 	}
-	defer closeAdmin(a)
-
 	if !*dry {
-		plan, err := a.Redrive(ctx, f, *limit, true)
+		plan, err := a.redrive(ctx, f, *limit, true)
 		if err != nil {
 			return err
 		}
@@ -219,17 +205,21 @@ func cmdRedrive(ctx context.Context, args []string) error {
 			fmt.Println("nada que reinyectar")
 			return nil
 		}
-		if !*yes && !confirm(fmt.Sprintf("¿Reinyectar %d mensajes en %q? [s/N] ", plan.Matched, c.subject)) {
+		if !*yes && !confirm(fmt.Sprintf("¿Reinyectar %d mensajes? [s/N] ", plan.Matched)) {
 			fmt.Println("cancelado")
 			return nil
 		}
 	}
 
-	res, err := a.Redrive(ctx, f, *limit, *dry)
-	printResult(res)
+	res, err := a.redrive(ctx, f, *limit, *dry)
 	if err != nil {
+		var partial *partialRedriveError
+		if errors.As(err, &partial) {
+			printResult(res)
+		}
 		return err
 	}
+	printResult(res)
 	if res.Failed > 0 || res.DeleteFailed > 0 {
 		return fmt.Errorf("re-drive incompleto: %s", res.FirstError)
 	}
@@ -259,12 +249,6 @@ func confirm(prompt string) bool {
 		return true
 	}
 	return false
-}
-
-func closeAdmin(a *queue.DLQAdmin) {
-	if err := a.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, "aviso: cerrar conexión NATS:", err)
-	}
 }
 
 func dash(s string) string {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -155,7 +156,60 @@ func TestDLQUnavailableWithoutNATS(t *testing.T) {
 	if rec := do(h, "GET", "/api/dlq", "", "k"); rec.Code != 503 {
 		t.Fatalf("list sin NATS: %d", rec.Code)
 	}
+
 	if rec := do(h, "POST", "/api/dlq/redrive", `{"all":true}`, "k"); rec.Code != 503 {
 		t.Fatalf("redrive sin NATS: %d", rec.Code)
+	}
+}
+
+func TestDLQAdministrativeAuditRecordsPartialResult(t *testing.T) {
+	var audit bytes.Buffer
+	admin, err := middleware.NewAdminAuth(context.Background(), middleware.AdminConfig{
+		LegacyAPIKey: "legacy-secret", AllowLegacyKey: true,
+	}, &audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &fakeDLQ{res: domain.RedriveResult{Matched: 2, Republished: 1, Failed: 1}}
+	h := NewDLQHandler(mgr)
+	wrapped := middleware.RequestContext(admin.Audit("dlq.redrive", "/api/dlq/redrive",
+		admin.Authorize(middleware.RoleOperator, h.Redrive)))
+	req := httptest.NewRequest(http.MethodPost, "/api/dlq/redrive", strings.NewReader(`{"seqs":[3,4],"dry_run":true}`))
+	req.Header.Set("X-API-Key", "legacy-secret")
+	req.Header.Set("X-Request-ID", "test-request")
+	rec := httptest.NewRecorder()
+	wrapped.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMultiStatus {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(audit.Bytes(), &entry); err != nil {
+		t.Fatalf("audit JSON: %v", err)
+	}
+	for key, want := range map[string]any{
+		"actor": "legacy_api_key", "role": "admin", "tenant": "*",
+		"action": "dlq.redrive", "resource": "/api/dlq/redrive", "request_id": "test-request",
+		"result": "partial", "selection": "sequences", "selected": float64(2),
+		"dry_run": true, "matched": float64(2), "republished": float64(1), "failed": float64(1),
+	} {
+		if entry[key] != want {
+			t.Errorf("%s = %v, want %v", key, entry[key], want)
+		}
+	}
+	if strings.Contains(audit.String(), "legacy-secret") {
+		t.Fatal("audit leaked a credential")
+	}
+	for _, tc := range []struct{ body, selection string }{
+		{`{"all":true}`, "all"},
+		{`{"reason":"permanent_error"}`, "reason"},
+		{`{"seqs":[3],"reason":"permanent_error"}`, "sequences+reason"},
+	} {
+		audit.Reset()
+		req := httptest.NewRequest(http.MethodPost, "/api/dlq/redrive", strings.NewReader(tc.body))
+		req.Header.Set("X-API-Key", "legacy-secret")
+		wrapped.ServeHTTP(httptest.NewRecorder(), req)
+		if !strings.Contains(audit.String(), `"selection":"`+tc.selection+`"`) {
+			t.Errorf("selection %s not audited: %s", tc.selection, audit.String())
+		}
 	}
 }

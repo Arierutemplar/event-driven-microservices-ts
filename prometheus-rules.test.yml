@@ -23,6 +23,7 @@ tests:
           - exp_labels:
               severity: critical
               slo: event-loss
+              team: platform
             exp_annotations:
               summary: "Más del 0,1 % de los eventos publicados no aparece como consumido, en DLQ ni en backlog"
               runbook: "docs/slo.md"
@@ -75,6 +76,7 @@ tests:
           - exp_labels:
               severity: critical
               slo: availability
+              team: platform
             exp_annotations:
               summary: "La ingesta consume el presupuesto de error 14.4x más rápido de lo permitido"
               description: "Errores 5xx en /api/events: 20% (1h)."
@@ -94,3 +96,58 @@ tests:
       - eval_time: 65m
         alertname: AnalyticsAvailabilitySlowBurn
         exp_alerts: []
+
+  # 8 % de 5xx supera slow burn pero no fast burn.
+  - interval: 1m
+    input_series:
+      - series: 'analytics_http_requests_total{path="/api/events",method="POST",code="202"}'
+        values: "0+92x410"
+      - series: 'analytics_http_requests_total{path="/api/events",method="POST",code="503"}'
+        values: "0+8x410"
+    alert_rule_test:
+      - eval_time: 400m
+        alertname: AnalyticsAvailabilitySlowBurn
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slo: availability
+              team: platform
+            exp_annotations:
+              summary: "La ingesta consume el presupuesto de error 6x más rápido de lo permitido"
+              runbook: "docs/slo.md"
+      - eval_time: 400m
+        alertname: AnalyticsAvailabilityFastBurn
+        exp_alerts: []
+
+  # Una réplica sin scrape debe informar qué instancia necesita atención.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="analytics-backend",instance="backend-1"}'
+        values: "0x5"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AnalyticsTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: platform
+              job: analytics-backend
+              instance: backend-1
+            exp_annotations:
+              summary: "Prometheus no puede hacer scrape de una réplica del backend"
+              runbook: "docs/runbooks/service-overview.md"
+
+  - interval: 1m
+    input_series:
+      - series: analytics_nats_pending_messages
+        values: "10001x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AnalyticsNATSBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+            exp_annotations:
+              summary: "NATS consumer backlog is high"
+              runbook: "docs/runbooks/nats.md"

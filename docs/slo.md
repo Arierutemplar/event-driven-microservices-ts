@@ -11,8 +11,16 @@ PostgreSQL. Son objetivos iniciales; revísalos tras 30 días de datos reales.
 
 - Los `4xx` (validación, autenticación) y `429` (rate limit) no consumen presupuesto:
   son decisiones correctas del servicio. Los `503` sí (dependencia caída, cola llena).
-- Un `202` significa que JetStream confirmó el evento en disco. La llegada a PostgreSQL
-  se mide con el SLO de pérdida y se verifica con `scripts/load/e2e.js`.
+- Un `202` significa que JetStream confirmó la publicación con la configuración activa.
+  Solo con `NATS_STREAM_REPLICAS=3`, un clúster JetStream de tres nodos saludable y
+  quorum se pretende tolerar la pérdida de un nodo; el `202` por sí solo no prueba esa
+  topología. La llegada a PostgreSQL se mide con el SLO de pérdida y se verifica con
+  `scripts/load/e2e.js`.
+- Los RPO/RTO de producción no están establecidos hasta medir backup/PITR y failover
+  en infraestructura representativa. El simulacro de
+  `scripts/resilience/backup-restore.ps1` registra una ventana de RPO observada entre
+  probes y un RTO limitado al restore/verificación de PostgreSQL en Compose; no son
+  SLOs ni resultados de clúster.
 - El presupuesto de error mensual es del 1 %: ~7 h 18 min de indisponibilidad total.
 
 ## Reglas en Prometheus
@@ -56,25 +64,48 @@ En local, `docker compose --profile alerting up -d` arranca Alertmanager con
 Prometheus ya apunta a `alertmanager:9093`. Sin integraciones, las alertas se ven en la
 UI pero no se envían.
 
+Las reglas de analytics llevan `team=platform`. El ejemplo agrupa por alerta,
+clúster, entorno, equipo y SLO: `critical` se enruta a `platform-pager`; `warning`
+y cualquier severidad desconocida, a `platform-default`. Ambos receptores están
+vacíos en el archivo de ejemplo. Una caída de una réplica no inhibe otras alertas.
+Solo el fast burn inhibe el slow burn de disponibilidad del mismo `slo`, `cluster`,
+`environment` y `team`; Alertmanager considera iguales las etiquetas ausentes y vacías.
+Nunca compartas una instancia entre clústeres o entornos sin configurar esas etiquetas
+externas de forma consistente y única.
+
 En producción:
 
 1. Usa un Alertmanager gestionado o desplegado en HA (≥ 2 réplicas con `--cluster.*`),
    o el del stack de monitorización del clúster (kube-prometheus-stack).
-2. Copia `alertmanager.example.yml`, descomenta la integración (PagerDuty/Opsgenie
-   para `critical`, Slack/email para `warning`) y referencia los secretos con
-   `*_file`, montados desde un Secret, Vault Agent o ESO.
-3. Con Prometheus Operator, carga las reglas como `PrometheusRule` y la configuración
+2. Configura en cada Prometheus `global.external_labels.cluster` y
+   `global.external_labels.environment` con identificadores estables y únicos. Las
+   réplicas HA del mismo Prometheus deben usar etiquetas compatibles para deduplicar;
+   no uses el nombre de réplica en la identidad enviada a Alertmanager sin configurar
+   su eliminación mediante `alert_relabel_configs`.
+3. Copia `alertmanager.example.yml`, habilita PagerDuty u Opsgenie en
+   `platform-pager` y Slack u otro receptor supervisado en `platform-default`.
+   Referencia webhooks y claves con `*_file`, montados desde un Secret, Vault Agent o
+   ESO; restringe lectura, acceso a Alertmanager y salida de red a esos proveedores.
+   Configura horarios, acknowledgement, escalado y canal alternativo en el proveedor
+   siguiendo [respuesta a incidentes](./runbooks/incident-response.md). Las rutas de
+   ejemplo no hacen paging mientras los receptores sigan vacíos.
+4. Con Prometheus Operator, carga las reglas como `PrometheusRule` y la configuración
    como `AlertmanagerConfig`; sin él, ajusta `alerting.alertmanagers` en
    `prometheus.yml` al Service real.
-4. Prueba el circuito completo con una alerta sintética:
+5. Valida la copia con `amtool check-config` y `amtool config routes test`. Prueba el
+   circuito completo en un entorno autorizado con una alerta sintética:
 
    ```bash
-   amtool alert add AnalyticsSyntheticTest severity=critical slo=test \
+   amtool alert add AnalyticsSyntheticTest severity=critical team=platform slo=test \
+     cluster=CLUSTER_DE_PRUEBA environment=staging \
      --annotation=summary="Prueba de guardia" --alertmanager.url=http://alertmanager:9093
    ```
 
-   Comprueba la recepción, el acknowledgement, el escalado y la notificación de resolución.
-5. Añade una alerta *dead man's switch* (`vector(1)`) hacia un servicio externo
+   Coordina la prueba previamente con la guardia. Comprueba recepción, reconocimiento,
+   escalado, resolución y ausencia de filtraciones en los mensajes. Prueba también
+   `warning` y que una alerta de otro clúster no quede inhibida. La validación local
+   de reglas y rutas no prueba la entrega ni los servicios externos.
+6. Añade una alerta *dead man's switch* (`vector(1)`) hacia un servicio externo
    para detectar que Prometheus o Alertmanager han dejado de funcionar.
 
 El diseño no se considera cerrado hasta que el canal de guardia haya recibido una

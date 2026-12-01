@@ -4,15 +4,15 @@
 # integraciones configuradas los receptores descartan las alertas (visibles en
 # http://localhost:9093), lo que permite comprobar rutas e inhibiciones sin enviar nada.
 #
-# Producción: copia el archivo, descomenta la integración de tu proveedor y lee los
-# secretos desde archivos montados (`*_file`), nunca en texto plano en el repositorio.
-# Monta el resultado con un Secret de Kubernetes, Vault Agent o ESO.
+# Producción: copia el archivo, configura los receptores y lee los secretos desde
+# archivos montados (`*_file`), nunca en texto plano en el repositorio. Usa Secret,
+# Vault Agent o ESO, y configura cluster/environment como external_labels de Prometheus.
 global:
   resolve_timeout: 5m
 
 route:
   receiver: platform-default
-  group_by: ["alertname", "slo"]
+  group_by: ["alertname", "cluster", "environment", "team", "slo"]
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h
@@ -28,29 +28,22 @@ route:
         - severity="warning"
 
 inhibit_rules:
-  # Si el backend no responde a Prometheus, no notificar los síntomas derivados.
-  - source_matchers:
-      - alertname="AnalyticsTargetDown"
-    target_matchers:
-      - severity="warning"
-  # El fast burn ya pagina; el slow burn sería redundante.
+  # El fast burn ya pagina; inhibir solo el slow burn del mismo SLO, equipo y entorno.
   - source_matchers:
       - alertname="AnalyticsAvailabilityFastBurn"
     target_matchers:
       - alertname="AnalyticsAvailabilitySlowBurn"
+    equal: ["slo", "cluster", "environment", "team"]
 
 receivers:
   - name: platform-default
+    # Configura una o más integraciones en la copia de producción.
     # slack_configs:
     #   - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
     #     channel: "#analytics-alerts"
     #     send_resolved: true
-    # email_configs:
-    #   - to: analytics-oncall@example.com
-    #     from: alertmanager@example.com
-    #     smarthost: smtp.example.com:587
-    #     auth_username: alertmanager@example.com
-    #     auth_password_file: /etc/alertmanager/secrets/smtp_password
+    #     title: '{{ .CommonLabels.alertname }} ({{ .Status }})'
+    #     text: '{{ .CommonAnnotations.summary }} - {{ .CommonAnnotations.runbook }}'
 
   - name: platform-pager
     # pagerduty_configs:
@@ -58,6 +51,7 @@ receivers:
     #     send_resolved: true
     # opsgenie_configs:
     #   - api_key_file: /etc/alertmanager/secrets/opsgenie_api_key
+    #     send_resolved: true
     # webhook_configs:
     #   - url_file: /etc/alertmanager/secrets/incident_webhook_url
     #     send_resolved: true

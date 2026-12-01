@@ -38,7 +38,7 @@ type Config struct {
 	AckWait                                             time.Duration
 	RetryDelay                                          time.Duration // espera base antes de reentregar tras un Nak (crece con cada intento)
 	TLSCAFile, TLSCertFile, TLSKeyFile, CredentialsFile string
-	Replicas                                            int           // réplicas del stream (1 = sin HA; usar 3 en clúster)
+	Replicas                                            int           // réplicas del stream/consumer (1 = sin HA; usar 3 en clúster)
 	MaxAge                                              time.Duration // retención máxima de mensajes sin procesar
 }
 
@@ -69,6 +69,45 @@ func (c *Config) applyDefaults() {
 	}
 	if c.RetryDelay <= 0 {
 		c.RetryDelay = 5 * time.Second
+	}
+}
+
+func ingestStreamConfig(cfg Config, replicas int) jetstream.StreamConfig {
+	maxAge := cfg.MaxAge
+	if maxAge <= 0 {
+		maxAge = 72 * time.Hour
+	}
+	return jetstream.StreamConfig{
+		Name:       cfg.Stream,
+		Subjects:   []string{cfg.Subject},
+		Storage:    jetstream.FileStorage,
+		Retention:  jetstream.WorkQueuePolicy,
+		MaxAge:     maxAge,
+		Replicas:   replicas,
+		Duplicates: 2 * time.Minute,
+	}
+}
+
+func deadLetterStreamConfig(cfg Config, replicas int) jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name:       cfg.Stream + "_DLQ",
+		Subjects:   []string{cfg.DLQSubject},
+		Storage:    jetstream.FileStorage,
+		Retention:  jetstream.LimitsPolicy,
+		MaxAge:     30 * 24 * time.Hour,
+		Duplicates: 2 * time.Minute,
+		Replicas:   replicas,
+	}
+}
+
+func durableConsumerConfig(cfg Config, replicas int) jetstream.ConsumerConfig {
+	return jetstream.ConsumerConfig{
+		Durable:       cfg.Durable,
+		FilterSubject: cfg.Subject,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       cfg.AckWait,
+		MaxDeliver:    cfg.MaxDeliver,
+		Replicas:      replicas,
 	}
 }
 
@@ -149,23 +188,11 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("queue: jetstream: %w", err)
 	}
 
-	replicas, maxAge := cfg.Replicas, cfg.MaxAge
+	replicas := cfg.Replicas
 	if replicas < 1 {
 		replicas = 1
 	}
-	if maxAge <= 0 {
-		maxAge = 72 * time.Hour
-	}
-	stream, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:      cfg.Stream,
-		Subjects:  []string{cfg.Subject},
-		Storage:   jetstream.FileStorage,
-		Retention: jetstream.WorkQueuePolicy,
-		MaxAge:    maxAge,
-		Replicas:  replicas,
-		// Ventana de deduplicación por Nats-Msg-Id (reintentos de publicación)
-		Duplicates: 2 * time.Minute,
-	})
+	stream, err := js.CreateOrUpdateStream(ctx, ingestStreamConfig(cfg, replicas))
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("queue: crear stream %s: %w", cfg.Stream, err)
@@ -173,27 +200,13 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 
 	// Stream de mensajes muertos: retención por límites (no se borra al leer) para
 	// poder inspeccionarlos y reprocesarlos.
-	dlqStream, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:       cfg.Stream + "_DLQ",
-		Subjects:   []string{cfg.DLQSubject},
-		Storage:    jetstream.FileStorage,
-		Retention:  jetstream.LimitsPolicy,
-		MaxAge:     30 * 24 * time.Hour,
-		Duplicates: 2 * time.Minute,
-		Replicas:   replicas,
-	})
+	dlqStream, err := js.CreateOrUpdateStream(ctx, deadLetterStreamConfig(cfg, replicas))
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("queue: crear stream DLQ: %w", err)
 	}
 
-	cons, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
-		Durable:       cfg.Durable,
-		FilterSubject: cfg.Subject,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       cfg.AckWait,
-		MaxDeliver:    cfg.MaxDeliver,
-	})
+	cons, err := stream.CreateOrUpdateConsumer(ctx, durableConsumerConfig(cfg, replicas))
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("queue: crear consumer %s: %w", cfg.Durable, err)

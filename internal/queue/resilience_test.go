@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/Arierutemplar/event-driven-microservices-ts/internal/dedup"
 	"github.com/Arierutemplar/event-driven-microservices-ts/internal/domain"
@@ -30,6 +31,32 @@ func (p *pingRepo) Ping(context.Context) error {
 		return errors.New("db caída")
 	}
 	return nil
+}
+
+func TestJetStreamReplicationConfiguredForStreamsAndConsumer(t *testing.T) {
+	cfg := Config{
+		Stream:     "EVENTS",
+		Subject:    "events.ingest",
+		DLQSubject: "analytics.dlq",
+		Durable:    "analytics-batch-writer",
+		AckWait:    30 * time.Second,
+		MaxDeliver: 3,
+		MaxAge:     72 * time.Hour,
+	}
+	replicas := 3
+
+	for name, stream := range map[string]jetstream.StreamConfig{
+		"events": ingestStreamConfig(cfg, replicas),
+		"dlq":    deadLetterStreamConfig(cfg, replicas),
+	} {
+		if stream.Replicas != replicas {
+			t.Errorf("%s replicas = %d, want %d", name, stream.Replicas, replicas)
+		}
+	}
+	consumer := durableConsumerConfig(cfg, replicas)
+	if consumer.Replicas != replicas {
+		t.Errorf("consumer replicas = %d, want %d", consumer.Replicas, replicas)
+	}
 }
 
 // startManual levanta un Client aislado como startClient, pero deja que el test configure

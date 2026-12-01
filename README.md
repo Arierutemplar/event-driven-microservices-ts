@@ -8,8 +8,8 @@ Plataforma de analíticas de eventos en tiempo real. Una API en Go recibe evento
 - Producción exige credenciales, PostgreSQL, NATS, Redis y transporte seguro; los orígenes deben ser HTTPS explícitos.
 - Las migraciones quedan registradas en `schema_migrations`; los duplicados históricos se archivan antes de aplicar unicidad.
 - Todas las respuestas HTTP incluyen `X-Request-ID` para correlación operativa.
-- Prometheus incluye reglas SLO/alertas, Alertmanager tiene un ejemplo y `docs/runbooks/` describe el procedimiento ante incidentes.
-- `k8s/base/` contiene la base Kustomize con HPA, PDB, probes y límites de recursos.
+- Prometheus incluye reglas SLO/alertas; Alertmanager tiene receptores de ejemplo desactivados y el [runbook de guardia](./docs/runbooks/incident-response.md) describe la respuesta a incidentes.
+- `k8s/base/` contiene backend y frontend con HPA/PDB, probes, límites y configuración pública del dashboard en runtime.
 - Los secretos de Kubernetes pueden venir de External Secrets Operator/Vault o archivos montados; adapta el ejemplo antes de aplicarlo.
 
 ## Stack tecnológico
@@ -239,12 +239,12 @@ En PowerShell define las variables con `$env:NOMBRE="valor"` y usa `npm.cmd` si 
 | `/metrics`                       | GET       | `API_KEY`                                                                                | Métricas Prometheus                                                                                                                       |
 | `/api/ws-ticket`                 | POST      | Clave de tenant o `API_KEY` + rate limit                                                 | Emite un ticket efímero (`WS_TICKET_TTL`, def. 30 s) firmado con HMAC y ligado al tenant. Solo existe si `WS_TICKET_SECRET` está definido |
 | `/ws`                            | WebSocket | `?ticket=` (modo `ticket`); en modos `any`/`token`, también `WS_TOKEN`/`API_KEY` legados | Resumen en tiempo real: del **tenant** del ticket, o **global** con token estático                                                        |
-| `/api/dlq?limit=&after=&reason=` | GET       | **Solo `API_KEY`**                                                                       | Estadísticas y listado de la DLQ; `?seq=N` devuelve un mensaje completo                                                                   |
-| `/api/dlq/redrive`               | POST      | **Solo `API_KEY`**                                                                       | Reinyecta mensajes de la DLQ en el subject principal                                                                                      |
+| `/api/dlq?limit=&after=&reason=` | GET       | OIDC: `viewer`, `operator`, `admin`; clave heredada solo opt-in                          | Estadísticas y listado global de la DLQ; `?seq=N` devuelve un mensaje completo                                                            |
+| `/api/dlq/redrive`               | POST      | OIDC: `operator`, `admin`; clave heredada solo opt-in                                    | Reinyecta mensajes de la DLQ global en el subject principal                                                                              |
 | `/health`                        | GET       | —                                                                                        | Sonda de vida                                                                                                                             |
 | `/ready`                         | GET       | —                                                                                        | Readiness: `503` durante el apagado                                                                                                       |
 
-Con las variables de autenticación vacías, las rutas correspondientes quedan abiertas (modo desarrollo); los endpoints de DLQ **fallan cerrado** (`503`) sin `API_KEY`.
+Con las variables de autenticación vacías, las rutas correspondientes quedan abiertas (modo desarrollo); la DLQ **falla cerrada** (`503`) si no se configura OIDC ni se habilita expresamente la compatibilidad heredada.
 
 ## Configuración
 
@@ -252,8 +252,10 @@ Con las variables de autenticación vacías, las rutas correspondientes quedan a
 
 | Variable                                                                | Defecto                                       | Descripción                                                                                                                                           |
 | ----------------------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `API_KEY`                                                               | _(vacío)_                                     | Clave de **administración**: protege lecturas y `/metrics`, ingesta para cualquier tenant, vale como token de `/ws` y es la única válida para la DLQ. |
+| `API_KEY`                                                               | _(vacío)_                                     | Clave global para ingesta, lecturas y `/metrics`; también acceso heredado a DLQ solo si `ADMIN_API_KEY_ENABLED=true`. |
 | `TENANT_API_KEYS`                                                       | _(vacío)_                                     | Claves de ingesta por tenant: `clave1:tenantA,clave2:tenantB`. La clave fija el tenant.                                                               |
+| `OIDC_ISSUER` / `OIDC_AUDIENCE`                                        | _(vacío)_                                     | Emisor OIDC y audiencia exclusiva de la API administrativa; ambos obligatorios para activar OIDC. HTTPS obligatorio en producción. |
+| `ADMIN_API_KEY_ENABLED`                                                 | `false`                                       | Habilita temporalmente `API_KEY` como administrador global de la DLQ; exige `API_KEY` configurada. |
 | `WS_AUTH_MODE`                                                          | `any`                                         | `ticket` (obligatorio en producción): solo tickets efímeros; `any`: ticket o token estático; `token`: solo token estático (legado).                   |
 | `WS_TICKET_SECRET` / `WS_TICKET_TTL`                                    | _(vacío)_ / `30s`                             | Secreto HMAC (≥ 32 caracteres) y vigencia de los tickets de `/api/ws-ticket`.                                                                         |
 | `WS_TOKEN`                                                              | _(vacío)_                                     | **Legado / solo desarrollo**: token estático global para `/ws` (`?token=`). Rechazado con `WS_AUTH_MODE=ticket`.                                      |
@@ -304,7 +306,7 @@ Fijo en código: cola de 1000 eventos en modo directo. `HTTP_ADDR`, `EXPORT_POLL
 | `VITE_INGEST_API_KEY` / `VITE_TENANT_ID`     | _(vacío)_                                          | Cabeceras de ingesta.                                                                                                     |
 | `DEV_HOST` / `DEV_PORT` / `DEV_PREVIEW_PORT` | `localhost` / `5173` / `4173`                      | Host y puertos estrictos de Vite (`DEV_HOST=true` escucha en todas las interfaces).                                       |
 
-> ⚠️ Todo `VITE_*` queda visible en el bundle. En producción usa `VITE_WS_TICKET_URL` (sin secretos de WebSocket en el bundle) y nunca la clave de administración; `VITE_WS_TOKEN` es solo para desarrollo local.
+> ⚠️ Todo `VITE_*` queda visible en el bundle. En Compose usa `VITE_WS_TICKET_URL` sin incluir secretos; en Kubernetes las URLs públicas se cargan desde `analytics-frontend-config` al iniciar el contenedor. Nunca incrustes claves de administración o tenant en el navegador; en producción la autenticación del dashboard requiere un BFF/sesión.
 
 ## Flujo de ingesta con NATS JetStream
 
@@ -330,13 +332,14 @@ Fijo en código: cola de 1000 eventos en modo directo. `HTTP_ADDR`, `EXPORT_POLL
 
 Una vez corregida la causa (esquema, migración, BD), los mensajes del stream `<NATS_STREAM>_DLQ` se reinyectan en el subject principal para que el pipeline los reprocese.
 
-- **Solo administrador y fail-closed**: `/api/dlq*` acepta únicamente `API_KEY` y responde `503` si no está definida. Tiene su propio limitador (2 req/s) y queda auditado en el log.
+- **Identidad global y fail-closed**: configura `OIDC_ISSUER` y `OIDC_AUDIENCE`. Un JWT de acceso firmado debe incluir `sub` y un array `roles`: `viewer` puede leer; `operator` y `admin` pueden leer y re-drivear. La DLQ puede contener datos de cualquier tenant. Sin OIDC ni compatibilidad habilitada devuelve `503`; credenciales inválidas devuelven `401` y un rol insuficiente `403`.
+- **Migración**: la clave `API_KEY` solo funciona en la DLQ si se habilita explícitamente `ADMIN_API_KEY_ENABLED=true`; con esta opción actúa como `admin` global. No se modifica la autenticación de ingesta. El limitador administrativo es de 2 req/s y los intentos se registran en auditoría.
 - **Selector obligatorio**: `seqs`, `reason` o `all=true`; un cuerpo vacío nunca reinyecta toda la cola. Máximo por operación: 5000 (por defecto 100). `dry_run` solo lista.
 - **Sin pérdida**: publicar → confirmar (ack) → borrar de la DLQ. El `Nats-Msg-Id` es `<id original>#dlq<seq>`, determinista, así que repetir un re-drive no duplica.
 - ⚠️ Los `decode_error` **siempre volverán a fallar**: filtra con `reason=permanent_error` o `max_deliveries_exceeded`.
 - Métricas: `analytics_dlq_depth` (úsala para alertar) y `analytics_dlq_redriven_total{result}`.
 
-**CLI** (`cmd/dlqctl`, incluida en la imagen del backend). Se conecta a NATS y no crea streams ni consumers:
+**CLI** (`cmd/dlqctl`, incluida en la imagen del backend). Ahora usa la API HTTP administrativa, no conecta directamente a NATS. Configura `DLQ_API_URL` (por defecto `http://localhost:8080`) y `DLQ_TOKEN_FILE` con un token OIDC; para compatibilidad usa `DLQ_API_KEY_FILE` en su lugar. También se admiten `DLQ_TOKEN` y `DLQ_API_KEY`, pero nunca ambos métodos ni variable y archivo del mismo secreto. El token o la clave no se pasan como flags. Fuera de loopback es obligatorio HTTPS con certificado confiable; no se siguen redirecciones.
 
 ```bash
 dlqctl list [--reason R] [--after SEQ] [--limit N] [--json]
@@ -345,9 +348,11 @@ dlqctl redrive --seq 3,7 --dry-run
 dlqctl redrive --reason permanent_error --limit 500        # pide confirmación (--yes la omite)
 dlqctl redrive --all --yes
 
-docker compose exec -e NATS_URL=nats://nats:4222 backend dlqctl list      # dentro de Compose
-NATS_URL=nats://localhost:4222 go run ./cmd/dlqctl list                   # desde el host
+# Con DLQ_TOKEN_FILE ya configurado en el entorno y accesible desde el proceso:
+go run ./cmd/dlqctl list
 ```
+
+El re-drive tiene un plazo de 2 minutos y `dlqctl` espera hasta 135 segundos por solicitud; ajusta los timeouts del proxy para permitirlo. Un `207` o un `500` con resultado parcial requiere revisar los conteos antes de repetir. La auditoría y los límites de OIDC están detallados en [`SECURITY.md`](./SECURITY.md) y el [runbook de DLQ](./docs/runbooks/dlq.md).
 
 ## Data lake: exportación a Parquet (MinIO / S3)
 
@@ -612,13 +617,9 @@ docker run --rm --network <proyecto>_default natsio/nats-box \
 
 **Verificar y reprocesar**:
 
-```bash
-curl -H "X-API-Key: $API_KEY" http://localhost:8080/api/dlq
-curl -H "X-API-Key: $API_KEY" "http://localhost:8080/api/dlq?seq=1"
-curl -X POST -H "X-API-Key: $API_KEY" -d '{"reason":"permanent_error","limit":100,"dry_run":true}' \
-  http://localhost:8080/api/dlq/redrive
-docker compose exec -e NATS_URL=nats://nats:4222 backend dlqctl list
-```
+Con el token OIDC configurado mediante `DLQ_TOKEN_FILE`, ejecuta `dlqctl list`,
+`dlqctl show 1` y `dlqctl redrive --reason permanent_error --limit 100 --dry-run`.
+La compatibilidad con clave requiere activarse explícitamente en el backend.
 
 El contador `analytics_dlq_messages_total{reason="permanent_error"}` y el gauge `analytics_dlq_depth` suben; el dashboard muestra el indicador de DLQ. Reinyectar un evento con `\u0000` volverá a fallar: sirve para probar el ciclo completo (el contador de re-drives aumenta).
 
@@ -676,7 +677,7 @@ npm run build      # type-check (tsc estricto) + build de producción
 | Backup/restore        | `pg_dump`/`pg_restore`, AOF de Redis, `nats backup stream` / `nats backup restore stream`                                                                                                                                                      | Probado en Compose; ver [docs/runbooks/backup-restore.md](./docs/runbooks/backup-restore.md)                                                     |
 | Despliegue            | Compose (perfil `alerting` opcional), Kustomize base + overlays, Vault Agent y ESO como plantillas; contenedores sin root (UID fijo), `readOnlyRootFilesystem`, `capabilities: drop ALL`, seccomp `RuntimeDefault` y Pod Security `restricted` | `docker compose config`; job `k8s` (`kubectl kustomize` + `kubeconform -strict`)                                                                 |
 
-La firma `cosign` se aplica a la imagen publicada (por digest) en `release.yml`, no a artefactos de CI. El digest resultante aparece en el resumen del job y es el que debe fijarse en `k8s/overlays/production-example`.
+La firma `cosign` se aplica a las imágenes publicadas (por digest) en `release.yml`, no a artefactos de CI. Los digests de backend y frontend aparecen en el resumen del job y deben fijarse en `k8s/overlays/production-example`.
 
 ### Requisitos de infraestructura real en producción
 
@@ -685,7 +686,7 @@ La firma `cosign` se aplica a la imagen publicada (por digest) en `release.yml`,
 - **Alertas reales**: Alertmanager desplegado con receptores reales (PagerDuty/Opsgenie/Slack/webhook) y una prueba de notificación, acknowledgement y escalado.
 - **Validación con carga real**: k6 y simulacros de caída contra infraestructura representativa; los resultados de este repositorio provienen de un entorno Compose de un solo nodo.
 - **Gobierno de la cadena de suministro**: política de admisión que verifique firmas (Kyverno/Sigstore policy-controller), retención de SBOM y proceso de excepciones de CVE.
-- **Dashboard en Kubernetes**: los manifiestos solo despliegan el backend. El frontend incrusta sus URLs en el build (`VITE_*`), así que requiere una imagen por entorno o configuración en runtime, además de su propio Deployment/Ingress.
+- **Dashboard en Kubernetes**: `k8s/base/` despliega backend y frontend. El frontend lee URLs públicas de un ConfigMap en runtime, por lo que la misma imagen puede promoverse entre entornos sin reconstruirse ni incrustar credenciales en `VITE_*`. El Ingress de ejemplo se aplica aparte del overlay porque Kustomize no permite cargar recursos fuera de su raíz.
 - **Clave de ingesta en el navegador**: el panel de ingesta/simulador del dashboard usa `VITE_INGEST_API_KEY`, visible en el bundle. Es aceptable para la demo; en producción la ingesta desde navegador debe pasar por un BFF/sesión.
 
 Consulta también [k8s/README.md](./k8s/README.md) y [alertmanager.example.yml](./alertmanager.example.yml).

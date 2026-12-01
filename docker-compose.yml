@@ -79,6 +79,9 @@ services:
       # Valores por defecto exclusivamente para desarrollo.
       API_KEY: ${API_KEY:-}
       API_KEY_FILE: ${API_KEY_FILE:-}
+      ADMIN_API_KEY_ENABLED: ${ADMIN_API_KEY_ENABLED:-false}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
       # Claves por tenant: "clave1:tenantA,clave2:tenantB" (vacío = solo API_KEY / sin auth)
       TENANT_API_KEYS: ${TENANT_API_KEYS:-}
       TENANT_API_KEYS_FILE: ${TENANT_API_KEYS_FILE:-}
