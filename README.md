@@ -236,11 +236,14 @@ En PowerShell define las variables con `$env:NOMBRE="valor"` y usa `npm.cmd` si 
 | `/api/events`                    | POST      | Rate limit por IP + clave de tenant o `API_KEY`                                          | Ingesta de un evento (`202` / `400` / `401` / `403` / `429` / `503`)                                                                      |
 | `/api/events/history?limit=N`    | GET       | Clave de tenant o `API_KEY` (+ `X-Tenant-ID`)                                            | Últimos eventos persistidos del tenant (def. 50, máx. 1000)                                                                               |
 | `/api/metrics`                   | GET       | Clave de tenant o `API_KEY` (+ `X-Tenant-ID`)                                            | Resumen agregado del tenant                                                                                                               |
-| `/metrics`                       | GET       | `API_KEY`                                                                                | Métricas Prometheus                                                                                                                       |
+| `/metrics`                       | GET       | Ninguna; listener `METRICS_ADDR` (defecto `:9091`), no el puerto público                 | Métricas Prometheus                                                                                                                       |
 | `/api/ws-ticket`                 | POST      | Clave de tenant o `API_KEY` + rate limit                                                 | Emite un ticket efímero (`WS_TICKET_TTL`, def. 30 s) firmado con HMAC y ligado al tenant. Solo existe si `WS_TICKET_SECRET` está definido |
 | `/ws`                            | WebSocket | `?ticket=` (modo `ticket`); en modos `any`/`token`, también `WS_TOKEN`/`API_KEY` legados | Resumen en tiempo real: del **tenant** del ticket, o **global** con token estático                                                        |
 | `/api/dlq?limit=&after=&reason=` | GET       | OIDC: `viewer`, `operator`, `admin`; clave heredada solo opt-in                          | Estadísticas y listado global de la DLQ; `?seq=N` devuelve un mensaje completo                                                            |
 | `/api/dlq/redrive`               | POST      | OIDC: `operator`, `admin`; clave heredada solo opt-in                                    | Reinyecta mensajes de la DLQ global en el subject principal                                                                              |
+| `/api/admin/tenant-export?tenant_id=` | GET | OIDC: `admin`; clave heredada solo opt-in | Exportación NDJSON de una instantánea PostgreSQL del tenant |
+| `/api/admin/tenant-block?tenant_id=` | POST | OIDC: `admin`; clave heredada solo opt-in | Bloquea nueva ingesta HTTP para el tenant |
+| `/api/admin/tenant-reactivate?tenant_id=` | POST | OIDC: `admin`; clave heredada solo opt-in | Reactiva explícitamente la ingesta HTTP del tenant |
 | `/health`                        | GET       | —                                                                                        | Sonda de vida                                                                                                                             |
 | `/ready`                         | GET       | —                                                                                        | Readiness: `503` durante el apagado                                                                                                       |
 
@@ -252,10 +255,14 @@ Con las variables de autenticación vacías, las rutas correspondientes quedan a
 
 | Variable                                                                | Defecto                                       | Descripción                                                                                                                                           |
 | ----------------------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `API_KEY`                                                               | _(vacío)_                                     | Clave global para ingesta, lecturas y `/metrics`; también acceso heredado a DLQ solo si `ADMIN_API_KEY_ENABLED=true`. |
+| `API_KEY`                                                               | _(vacío)_                                     | Clave global para ingesta y lecturas; también acceso heredado a DLQ solo si `ADMIN_API_KEY_ENABLED=true`. `/metrics` no la usa. |
 | `TENANT_API_KEYS`                                                       | _(vacío)_                                     | Claves de ingesta por tenant: `clave1:tenantA,clave2:tenantB`. La clave fija el tenant.                                                               |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE`                                        | _(vacío)_                                     | Emisor OIDC y audiencia exclusiva de la API administrativa; ambos obligatorios para activar OIDC. HTTPS obligatorio en producción. |
 | `ADMIN_API_KEY_ENABLED`                                                 | `false`                                       | Habilita temporalmente `API_KEY` como administrador global de la DLQ; exige `API_KEY` configurada. |
+| `TENANT_MAX_PAYLOAD_BYTES`                                              | _(vacío)_                                     | Límites por tenant `acme=4096,otro=1024`; mide los bytes JSON del campo `payload`, incluidas comillas y escapes. El máximo global del cuerpo sigue vigente. |
+| `EVENT_RETENTION`                                                       | _(vacío: desactivada)_                        | Edad mínima desde la inserción PostgreSQL, p. ej. `2160h`; purga solo filas ya cubiertas por el watermark de exportación. |
+| `EVENT_RETENTION_INTERVAL` / `EVENT_RETENTION_BATCH_SIZE`                | `1h` / `500`                                  | Frecuencia y máximo de filas por lote (1–5000) de la purga. |
+| `TENANT_GOVERNANCE_ENABLED`                                            | `false`                                       | Activa el bloqueo persistente de ingesta; requiere PostgreSQL y la misma configuración en todas las réplicas. |
 | `WS_AUTH_MODE`                                                          | `any`                                         | `ticket` (obligatorio en producción): solo tickets efímeros; `any`: ticket o token estático; `token`: solo token estático (legado).                   |
 | `WS_TICKET_SECRET` / `WS_TICKET_TTL`                                    | _(vacío)_ / `30s`                             | Secreto HMAC (≥ 32 caracteres) y vigencia de los tickets de `/api/ws-ticket`.                                                                         |
 | `WS_TOKEN`                                                              | _(vacío)_                                     | **Legado / solo desarrollo**: token estático global para `/ws` (`?token=`). Rechazado con `WS_AUTH_MODE=ticket`.                                      |
@@ -354,6 +361,15 @@ go run ./cmd/dlqctl list
 
 El re-drive tiene un plazo de 2 minutos y `dlqctl` espera hasta 135 segundos por solicitud; ajusta los timeouts del proxy para permitirlo. Un `207` o un `500` con resultado parcial requiere revisar los conteos antes de repetir. La auditoría y los límites de OIDC están detallados en [`SECURITY.md`](./SECURITY.md) y el [runbook de DLQ](./docs/runbooks/dlq.md).
 
+## Retención y privacidad
+
+La retención PostgreSQL está desactivada por defecto. Si se configura `EVENT_RETENTION`,
+solo purga por lotes eventos ya cubiertos por el watermark confirmado del exportador.
+La exportación administrativa por tenant cubre una instantánea PostgreSQL, no todos los
+almacenes. El bloqueo opt-in detiene solo nueva ingesta HTTP. **El borrado verificable
+integral por tenant aún no está implementado**; no se debe afirmar cumplimiento del derecho al olvido. Consulta los
+detalles y límites operativos en el [runbook de base de datos](./docs/runbooks/database.md).
+
 ## Data lake: exportación a Parquet (MinIO / S3)
 
 Un worker en segundo plano lee los eventos **desde PostgreSQL** (marca de agua por `events.id`, tabla `export_state`), los serializa a Parquet (Snappy) y los sube a un bucket S3. Se activa al definir `S3_ENDPOINT`.
@@ -440,7 +456,7 @@ Consultas (añade `-H "X-API-Key: $API_KEY"` si lo definiste):
 ```bash
 curl http://localhost:8080/api/metrics
 curl "http://localhost:8080/api/events/history?limit=10"
-curl http://localhost:8080/metrics
+curl http://localhost:9092/metrics
 ```
 
 WebSocket (el navegador no puede fijar cabeceras, por eso la credencial va en la URL). Con `WS_TICKET_SECRET` definido, pide un ticket y conéctate antes de que caduque:
@@ -644,7 +660,7 @@ npm run build      # type-check (tsc estricto) + build de producción
 - **Garantías de entrega**: con NATS es _at-least-once_ con deduplicación (efecto _exactly-once_ en el almacenamiento). En modo directo (sin `NATS_URL`) la cola es en memoria y un reinicio pierde los eventos aún no procesados.
 - **Resumen**: con Redis configurado, los contadores son persistentes y compartidos entre réplicas; sin Redis, `MetricSummary` vive en memoria y empieza en cero al reiniciar. El historial completo permanece en PostgreSQL. Con ingesta por lotes solo se ve el último evento de cada lote.
 - **IP del cliente**: el rate limiter usa la IP del peer; `X-Forwarded-For`/`X-Forwarded-Proto` solo se aceptan desde `TRUSTED_PROXY_CIDRS`. Producción exige TLS directo o esos CIDR.
-- **CORS**: Compose usa `*` para desarrollo; `ENVIRONMENT=production` exige orígenes HTTPS explícitos en `CORS_ALLOWED_ORIGINS` y `WS_ALLOWED_ORIGINS`.
+- **CORS**: Compose permite `http://localhost:5173` y `http://localhost:8080`. `ENVIRONMENT=production` exige orígenes HTTPS explícitos en `CORS_ALLOWED_ORIGINS` y `WS_ALLOWED_ORIGINS`.
 - **Autenticación de `/ws`**: producción exige `WS_AUTH_MODE=ticket` (tickets HMAC de corta duración ligados a un tenant, emitidos por `/api/ws-ticket`). El ticket viaja en la URL pero caduca en segundos; usa `wss://`. `WS_TOKEN` queda como modo legado de desarrollo.
 - **Lecturas por tenant**: `/api/metrics`, `/api/events/history` y `/ws` con ticket devuelven solo datos del tenant de la credencial (`API_KEY` elige el tenant con `X-Tenant-ID`, por defecto `default`); el agregado global solo se emite por `/ws` con `API_KEY` o el token estático legado.
 - **Sin claves configuradas, `X-Tenant-ID` no es verificable**. Define `TENANT_API_KEYS` o `API_KEY` para que sea de confianza.

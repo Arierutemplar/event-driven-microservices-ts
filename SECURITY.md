@@ -34,7 +34,7 @@ Solo la rama `main` y la última etiqueta `v*.*.*` reciben correcciones.
   las réplicas. Las claves de ingesta pueden solaparse en `TENANT_API_KEYS` para el mismo
   tenant; actualiza secretos, despliega gradualmente y retira después la clave antigua.
   `API_KEY` solo admite un valor por réplica: coordina su rotación o migra a OIDC.
-- Cada solicitud que alcanza las rutas DLQ emite JSON `admin_audit` a stdout, incluso rechazos
+- Cada solicitud que alcanza las rutas DLQ, la exportación o el bloqueo administrativo emite JSON `admin_audit` a stdout, incluso rechazos
   y errores: actor (`sub` o `legacy_api_key`), autenticación, rol, tenant `*`, acción, recurso, request ID,
   estado, resultado y resumen de selección/re-drive. No registra tokens ni cuerpos; el valor
   concreto de `reason` y la lista completa de secuencias no forman parte del registro de
@@ -42,6 +42,11 @@ Solo la rama `main` y la última etiqueta `v*.*.*` reciben correcciones.
   Configura un colector protegido, retención, control de acceso y alertas de pérdida: stdout
   no garantiza entrega ni inmutabilidad. Rotaciones realizadas en IdP/Vault/ESO deben auditarse
   allí; esta aplicación no administra credenciales.
+- La exportación de tenant contiene payloads y requiere rol `admin`. Usa TLS, almacenamiento
+  restringido y verifica el manifiesto NDJSON; solo cubre PostgreSQL. El borrado coordinado
+  por tenant sigue pendiente y no se garantiza derecho al olvido. El bloqueo opt-in de
+  nueva ingesta no elimina mensajes en vuelo ni otras copias; una sesión PostgreSQL
+  perdida libera su lock incluso si la publicación HTTP sigue en curso.
 - Estos controles solo protegen la API y `dlqctl`, no accesos directos al broker: restringe
   credenciales, permisos y red de NATS para impedir la inspección o modificación no autorizada
   de streams y DLQ. Mantén TLS entre clientes, proxy y servicios según el entorno.

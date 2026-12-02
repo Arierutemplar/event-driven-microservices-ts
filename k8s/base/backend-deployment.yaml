@@ -36,7 +36,7 @@ spec:
               app: analytics-backend
       containers:
         - name: backend
-          image: ghcr.io/arierutemplar/event-driven-microservices-ts@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          image: ghcr.io/arierutemplar/event-driven-microservices-ts:REPLACE_WITH_RELEASE_SHA256_DIGEST
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -46,6 +46,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: metrics
+              containerPort: 9091
           envFrom:
             - configMapRef:
                 name: analytics-config

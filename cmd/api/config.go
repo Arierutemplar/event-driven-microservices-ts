@@ -16,6 +16,9 @@ func loadConfiguration() error {
 	if err := secrets.Load(secrets.Environment{}, names); err != nil {
 		return err
 	}
+	if err := requireCredentialsOutsideDevelopment(); err != nil {
+		return err
+	}
 	if !strings.EqualFold(os.Getenv("ENVIRONMENT"), "production") {
 		return nil
 	}
@@ -85,4 +88,31 @@ func loadConfiguration() error {
 		}
 	}
 	return nil
+}
+
+// localRuntime is the explicit development/local mode. An empty APP_ENV and ENVIRONMENT
+// keeps `go run` usable; any other value is fail-closed.
+func localRuntime() bool {
+	env := strings.TrimSpace(os.Getenv("APP_ENV"))
+	if env == "" {
+		env = strings.TrimSpace(os.Getenv("ENVIRONMENT"))
+	}
+	switch strings.ToLower(env) {
+	case "", "development", "dev", "local":
+		return true
+	default:
+		return false
+	}
+}
+
+func requireCredentialsOutsideDevelopment() error {
+	if localRuntime() {
+		return nil
+	}
+	if strings.TrimSpace(os.Getenv("API_KEY")) != "" ||
+		strings.TrimSpace(os.Getenv("TENANT_API_KEYS")) != "" ||
+		strings.TrimSpace(os.Getenv("OIDC_ISSUER")) != "" {
+		return nil
+	}
+	return fmt.Errorf("APP_ENV/ENVIRONMENT fuera de development exige API_KEY, TENANT_API_KEYS o OIDC_ISSUER")
 }

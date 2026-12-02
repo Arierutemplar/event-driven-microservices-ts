@@ -65,7 +65,9 @@ jobs:
           TEST_POSTGRES_DSN: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
           TEST_REDIS_URL: redis://localhost:6379/0
           TEST_NATS_URL: nats://localhost:4222
-        run: go test -race -count=1 -v ./internal/... 2>&1 | tee /tmp/it.txt; ! grep -q -- "--- FAIL" /tmp/it.txt
+        run: |
+          set -o pipefail
+          go test -race -count=1 -v ./internal/... 2>&1 | tee /tmp/it.txt
 
   frontend:
     runs-on: ubuntu-latest
@@ -149,11 +151,15 @@ jobs:
           done
           cp k8s/ingress.example.yaml /tmp/k8s/ingress-example.yaml
           production=/tmp/k8s/overlays_production-example.yaml
-          digest_images=$(grep -Ec '^[[:space:]]*(-[[:space:]]+)?image: .*@sha256:[0-9a-f]{64}$' "$production")
-          test "$digest_images" -eq 2
-          if grep -Eq '^[[:space:]]*(-[[:space:]]+)?image: .*:latest([[:space:]]|$)' "$production"; then
-            echo "Production overlay must not use :latest" >&2
+          if grep -Eq 'sha256:0{64}|:latest([[:space:]]|$)' "$production"; then
+            echo "Production overlay must not use a zero digest or :latest" >&2
             exit 1
+          fi
+          if grep -q 'REPLACE_WITH_RELEASE_SHA256_DIGEST' "$production"; then
+            echo "Production example still has REPLACE_WITH_RELEASE_SHA256_DIGEST; release deploy is blocked until it is replaced with sha256:<64 hex>"
+          else
+            digest_images=$(grep -Ec '^[[:space:]]*(-[[:space:]]+)?image: .*@sha256:[0-9a-f]{64}$' "$production")
+            test "$digest_images" -eq 2
           fi
           docker run --rm -v /tmp/k8s:/m:ro ghcr.io/yannh/kubeconform:v0.7.0 \
             -strict -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /m

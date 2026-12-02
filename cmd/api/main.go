@@ -153,11 +153,11 @@ func main() {
 	}
 }
 
-func redriveWriteDeadline(next http.HandlerFunc) http.HandlerFunc {
+func adminLongWriteDeadline(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(135 * time.Second)); err != nil {
-			slog.ErrorContext(r.Context(), "no se pudo configurar el plazo de escritura del re-drive", "error", err)
-			http.Error(w, "re-drive no disponible", http.StatusInternalServerError)
+			slog.ErrorContext(r.Context(), "no se pudo configurar el plazo de escritura administrativo", "error", err)
+			http.Error(w, "operación administrativa no disponible", http.StatusInternalServerError)
 			return
 		}
 		next(w, r)
@@ -170,6 +170,13 @@ func run() error {
 	slog.Info("iniciando microservicio de analíticas")
 	if err := loadConfiguration(); err != nil {
 		return fmt.Errorf("configuración: %w", err)
+	}
+	tenantGovernance, err := strconv.ParseBool(envString("TENANT_GOVERNANCE_ENABLED", "false"))
+	if err != nil {
+		return fmt.Errorf("TENANT_GOVERNANCE_ENABLED inválido: %w", err)
+	}
+	if tenantGovernance && os.Getenv("POSTGRES_HOST") == "" {
+		return errors.New("TENANT_GOVERNANCE_ENABLED requiere PostgreSQL")
 	}
 
 	traceCtx, traceCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -190,13 +197,16 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("inicializar repositorio: %w", err)
 	}
-
 	// Memoria temporal de ids ya persistidos (primera barrera; el índice único de
 	// event_id en PostgreSQL es la garantía definitiva).
 	dedupCache := dedup.New(envDuration("DEDUP_TTL", 10*time.Minute), envInt("DEDUP_MAX_ENTRIES", 100000))
 
 	analyticsService := usecase.NewAnalyticsService(1000, eventRepo).WithDedup(dedupCache)
-	analyticsHandler := handler.NewAnalyticsHandler(analyticsService)
+	payloadLimits, err := middleware.ParseTenantPayloadLimits(os.Getenv("TENANT_MAX_PAYLOAD_BYTES"))
+	if err != nil {
+		return fmt.Errorf("TENANT_MAX_PAYLOAD_BYTES: %w", err)
+	}
+	analyticsHandler := handler.NewAnalyticsHandler(analyticsService).WithPayloadLimits(payloadLimits)
 
 	// Handler WebSocket y difusor en segundo plano
 	wsHandler := handler.NewWSHandlerWithOrigins(os.Getenv("WS_ALLOWED_ORIGINS"))
@@ -316,6 +326,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	retentionCtx, stopRetention := context.WithCancel(context.Background())
+	defer stopRetention()
+	retentionDone, err := startRetention(retentionCtx, closer)
+	if err != nil {
+		return err
+	}
 
 	// Seguridad: API_KEY vacío desactiva la verificación (modo opcional)
 	if os.Getenv("API_KEY") == "" {
@@ -418,10 +434,12 @@ func run() error {
 	})
 
 	// El limitador va por fuera de la autenticación: frena también la fuerza bruta de claves
-	http.HandleFunc("/api/events", observability.Instrument("/api/events", limiter.Limit(tenantAuth.Ingest(ingest))))
+	if pg, ok := closer.(*repository.PostgresRepository); tenantGovernance && ok {
+		ingest = middleware.TenantBlockIngest(pg, ingest)
+	}
+	http.HandleFunc("/api/events", observability.Instrument("/api/events", tenantAuth.Ingest(limiter.LimitIngest(tenantAuth.Enabled())(ingest))))
 	http.HandleFunc("/api/events/history", observability.Instrument("/api/events/history", tenantAuth.Read(analyticsHandler.HandleHistory)))
 	http.HandleFunc("/api/metrics", observability.Instrument("/api/metrics", tenantAuth.Read(analyticsHandler.HandleSummary)))
-	http.Handle("/metrics", middleware.APIKey(os.Getenv("API_KEY"))(promhttp.Handler()))
 	// Operaciones de DLQ: OIDC/RBAC o compatibilidad explícita con API_KEY.
 	var dlqMgr domain.DLQManager
 	if qc != nil {
@@ -449,14 +467,40 @@ func run() error {
 		slog.Warn("endpoints administrativos deshabilitados: configura OIDC o habilita compatibilidad explícita")
 	}
 	http.HandleFunc("/api/dlq", observability.Instrument("/api/dlq", admin.Audit("dlq.list", "/api/dlq", adminLimiter.Limit(admin.Authorize(middleware.RoleViewer, dlqH.List)))))
-	http.HandleFunc("/api/dlq/redrive", observability.Instrument("/api/dlq/redrive", admin.Audit("dlq.redrive", "/api/dlq/redrive", adminLimiter.Limit(admin.Authorize(middleware.RoleOperator, redriveWriteDeadline(dlqH.Redrive))))))
+	http.HandleFunc("/api/dlq/redrive", observability.Instrument("/api/dlq/redrive", admin.Audit("dlq.redrive", "/api/dlq/redrive", adminLimiter.Limit(admin.Authorize(middleware.RoleOperator, adminLongWriteDeadline(dlqH.Redrive))))))
+	var tenantExportSource handler.TenantExportSource
+	var tenantBlockStore handler.TenantBlockStore
+	if pg, ok := closer.(*repository.PostgresRepository); ok {
+		tenantExportSource = pg
+		if tenantGovernance {
+			tenantBlockStore = pg
+		}
+	}
+	http.HandleFunc("/api/admin/tenant-export", observability.Instrument("/api/admin/tenant-export",
+		admin.Audit("tenant.export", "/api/admin/tenant-export",
+			adminLimiter.Limit(admin.Authorize(middleware.RoleAdmin, adminLongWriteDeadline(handler.TenantExport(tenantExportSource)))))))
+	http.HandleFunc("/api/admin/tenant-block", observability.Instrument("/api/admin/tenant-block",
+		admin.Audit("tenant.block", "/api/admin/tenant-block",
+			adminLimiter.Limit(admin.Authorize(middleware.RoleAdmin, handler.TenantBlock(tenantBlockStore, true))))))
+	http.HandleFunc("/api/admin/tenant-reactivate", observability.Instrument("/api/admin/tenant-reactivate",
+		admin.Audit("tenant.reactivate", "/api/admin/tenant-reactivate",
+			adminLimiter.Limit(admin.Authorize(middleware.RoleAdmin, handler.TenantBlock(tenantBlockStore, false))))))
 	http.HandleFunc("/ws", wsAuth(wsHandler.HandleConnections))
 	if wsTicketer != nil {
 		http.HandleFunc("/api/ws-ticket", observability.Instrument("/api/ws-ticket", limiter.Limit(tenantAuth.Read(wsTicketer.IssueHandler()))))
 	}
 
 	addr := envString("HTTP_ADDR", ":8080")
-	slog.Info("servidor escuchando", "addr", addr)
+	metricsAddr := envString("METRICS_ADDR", ":9091")
+	slog.Info("servidor escuchando", "addr", addr, "metrics", metricsAddr)
+
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("/metrics", promhttp.Handler())
+	metricsSrv := &http.Server{
+		Addr:              metricsAddr,
+		Handler:           metricsMux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	// CORS envuelve todo el mux (DefaultServeMux) de forma global. Los timeouts de cabeceras y
 	// de inactividad protegen frente a clientes lentos sin cortar las conexiones WebSocket.
@@ -491,6 +535,13 @@ func run() error {
 	}
 	serverErr := make(chan error, 1)
 	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("servidor de métricas", "error", err)
+			serverErr <- err
+			stop()
+		}
+	}()
+	go func() {
 		var err error
 		if serverTLS != nil {
 			err = srv.ListenAndServeTLS("", "")
@@ -518,6 +569,9 @@ func run() error {
 	if err := srv.Shutdown(httpCtx); err != nil {
 		slog.Error("apagado: HTTP no cerró limpiamente", "error", err)
 	}
+	if err := metricsSrv.Shutdown(httpCtx); err != nil {
+		slog.Error("apagado: métricas no cerraron limpiamente", "error", err)
+	}
 	httpCancel()
 
 	// 2. JetStream: deja de leer; el lote que se está armando se termina y se vuelca a PostgreSQL.
@@ -538,6 +592,10 @@ func run() error {
 	}
 
 	// 4. Recursos: exportador, clientes WebSocket, NATS (Drain) y pool de PostgreSQL
+	stopRetention()
+	if retentionDone != nil {
+		waitDone(ctx, retentionDone, "la purga de retención")
+	}
 	stopExport()
 	if exportDone != nil && waitDone(ctx, exportDone, "el exportador a Parquet") {
 		slog.Info("apagado: exportador detenido")

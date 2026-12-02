@@ -14,8 +14,11 @@ seccomp `RuntimeDefault`. `overlays/local` relaxes enforcement to `baseline` onl
 because its bundled PostgreSQL/Redis/NATS images run as root. Tagging `v*.*.*` runs
 `.github/workflows/release.yml`, which publishes and signs the backend and
 `ghcr.io/arierutemplar/analytics-dashboard` frontend images with cosign. The release
-summary prints both immutable digests; replace the two zero-digest placeholders in
-`overlays/production-example/kustomization.yaml` with those values.
+summary prints both immutable digests. The manifests ship
+`REPLACE_WITH_RELEASE_SHA256_DIGEST` on purpose. That token is not an image digest.
+`.github/workflows/release.yml` job `deploy-guard` fails while it, or a zero digest,
+is still under `k8s/`. Replace it with `digest: sha256:<64 hex>` from that job
+before applying `overlays/production-example`.
 
 ## Frontend y configuración runtime
 

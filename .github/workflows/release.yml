@@ -103,3 +103,17 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: echo "### ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-guard:
+    needs: [backend-image, frontend-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Block deploy until release digests replace the placeholder
+        run: |
+          if grep -R "REPLACE_WITH_RELEASE_SHA256_DIGEST\|sha256:0000000000000000000000000000000000000000000000000000000000000000" k8s; then
+            echo "Replace REPLACE_WITH_RELEASE_SHA256_DIGEST in k8s/ with the digests printed above. See k8s/README.md." >&2
+            exit 1
+          fi
+

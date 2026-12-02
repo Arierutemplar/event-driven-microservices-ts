@@ -279,7 +279,7 @@ func (s *AnalyticsService) process(e domain.Event) {
 		}
 	}
 
-	// Persistir primero; un fallo se registra pero no pierde la métrica en memoria.
+	// Persistir primero. Si Save falla, el id se olvida y no se tocan contadores ni el resumen que difunde el websocket.
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	err := s.repo.Save(ctx, &e)
 	cancel()
@@ -288,12 +288,13 @@ func (s *AnalyticsService) process(e domain.Event) {
 		if s.dedup != nil {
 			s.dedup.Forget(e.ScopedID())
 		}
+		return
 	}
 
 	s.mu.Lock()
 	s.apply(e)
 	s.mu.Unlock()
-	if err == nil && s.summaryStore != nil {
+	if s.summaryStore != nil {
 		if err := s.summaryStore.RecordEvent(context.Background(), &e); err != nil {
 			slog.Error("analytics: actualizar resumen distribuido", "error", err)
 		}

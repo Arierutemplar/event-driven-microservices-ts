@@ -5,6 +5,8 @@ metadata:
   namespace: analytics
 data:
   ENVIRONMENT: production
+  APP_ENV: production
+  METRICS_ADDR: ":9091"
   LOG_LEVEL: info
   LOG_FORMAT: json
   # Administrative endpoints remain disabled until OIDC or explicit legacy access is configured.

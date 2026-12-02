@@ -112,6 +112,8 @@ func TestAdminOIDCRBACAndAudit(t *testing.T) {
 		{"viewer cannot redrive", RoleOperator, claimsFor(provider.server.URL, []string{"viewer"}), 403, "viewer"},
 		{"operator redrives", RoleOperator, claimsFor(provider.server.URL, []string{"operator"}), 200, "operator"},
 		{"admin redrives", RoleOperator, claimsFor(provider.server.URL, []string{"viewer", "admin"}), 200, "admin"},
+		{"operator cannot perform admin operation", RoleAdmin, claimsFor(provider.server.URL, []string{"operator"}), 403, "operator"},
+		{"admin can perform admin operation", RoleAdmin, claimsFor(provider.server.URL, []string{"admin"}), 200, "admin"},
 		{"subject matches anonymous label", RoleViewer, func() map[string]any {
 			c := claimsFor(provider.server.URL, []string{"viewer"})
 			c["sub"] = "unauthenticated"

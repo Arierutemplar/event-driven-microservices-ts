@@ -3,7 +3,9 @@ package middleware
 import (
 	"net"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,15 +77,69 @@ func (rl *RateLimiter) cleanup(stop <-chan struct{}) {
 // de forma confiable, ya que X-Forwarded-For es falsificable.
 func (rl *RateLimiter) Limit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
-		}
-		if !rl.allow(ip) {
-			w.Header().Set("Retry-After", strconv.Itoa(1))
-			http.Error(w, "Demasiadas peticiones", http.StatusTooManyRequests)
+		if !rl.allow(clientIP(r)) {
+			rejectRate(w)
 			return
 		}
 		next(w, r)
+	}
+}
+
+// LimitIngest aplica la cuota al tenant autenticado. Sin autenticación solo se
+// permite el fallback por IP, y únicamente en development/local.
+func (rl *RateLimiter) LimitIngest(authEnabled bool) func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			key, ok := ingestLimitKey(r, authEnabled)
+			if !ok {
+				http.Error(w, "autenticación requerida", http.StatusUnauthorized)
+				return
+			}
+			if !rl.allow(key) {
+				rejectRate(w)
+				return
+			}
+			next(w, r)
+		}
+	}
+}
+
+func clientIP(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return ip
+}
+
+func rejectRate(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(1))
+	http.Error(w, "Demasiadas peticiones", http.StatusTooManyRequests)
+}
+
+func ingestLimitKey(r *http.Request, authEnabled bool) (string, bool) {
+	if authEnabled {
+		tenant, ok := r.Context().Value(tenantCtxKey{}).(string)
+		if !ok || tenant == "" {
+			return "", false
+		}
+		return "tenant:" + tenant, true
+	}
+	if !localRuntime() {
+		return "", false
+	}
+	return "ip:" + clientIP(r), true
+}
+
+func localRuntime() bool {
+	env := strings.TrimSpace(os.Getenv("APP_ENV"))
+	if env == "" {
+		env = strings.TrimSpace(os.Getenv("ENVIRONMENT"))
+	}
+	switch strings.ToLower(env) {
+	case "", "development", "dev", "local":
+		return true
+	default:
+		return false
 	}
 }

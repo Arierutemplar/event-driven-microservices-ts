@@ -12,10 +12,10 @@ resources:
 images:
   - name: ghcr.io/arierutemplar/event-driven-microservices-ts
     newName: ghcr.io/arierutemplar/event-driven-microservices-ts # CHANGE
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # CHANGE (immutable digest)
+    newTag: REPLACE_WITH_RELEASE_SHA256_DIGEST # CHANGE: sha256 digest from the release job, without the sha256: prefix in this tag field is not valid; set digest: sha256:<64 hex> and delete newTag
   - name: ghcr.io/arierutemplar/analytics-dashboard
     newName: ghcr.io/arierutemplar/analytics-dashboard # CHANGE
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # CHANGE (immutable digest)
+    newTag: REPLACE_WITH_RELEASE_SHA256_DIGEST # CHANGE: replace with digest: sha256:<64 hex> from the release job
 patches:
   - target:
       kind: ConfigMap
@@ -48,7 +48,7 @@ patches:
         path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
         value: ingress-nginx # CHANGE
       - op: replace
-        path: /spec/ingress/0/from/1/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+        path: /spec/ingress/1/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
         value: monitoring # CHANGE
   - target:
       kind: NetworkPolicy

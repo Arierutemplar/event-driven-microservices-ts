@@ -202,7 +202,7 @@ func TestStopIsIdempotentAndRejectsIngest(t *testing.T) {
 	}
 }
 
-func TestPersistFailureStillUpdatesSummary(t *testing.T) {
+func TestPersistFailureDoesNotUpdateSummary(t *testing.T) {
 	repo := &fakeRepo{failing: true}
 	svc := NewAnalyticsService(10, repo)
 	svc.StartWorkerPool(2)
@@ -211,8 +211,9 @@ func TestPersistFailureStillUpdatesSummary(t *testing.T) {
 	}
 	svc.Stop()
 
-	if got := svc.GetSummary().TotalEvents; got != 5 {
-		t.Fatalf("TotalEvents = %d, quería 5", got)
+	summary := svc.GetSummary()
+	if summary.TotalEvents != 0 || summary.EventsByType["click"] != 0 {
+		t.Fatalf("resumen = %+v; un Save fallido no debe contarse", summary)
 	}
 	if repo.count() != 0 {
 		t.Fatal("no debería haber eventos persistidos")
@@ -243,6 +244,25 @@ func TestDuplicateIDsProcessedOnce(t *testing.T) {
 	}
 	if repo.count() != 50 {
 		t.Fatalf("persistidos = %d, quería 50", repo.count())
+	}
+}
+
+func TestDirectModeDoesNotCountFailedSave(t *testing.T) {
+	repo := &fakeRepo{failing: true}
+	svc := NewAnalyticsService(4, repo)
+	svc.StartWorkerPool(1)
+	if err := svc.IngestEvent(domain.Event{ID: "e1", EventType: "click", TenantID: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Stop()
+
+	summary := svc.GetSummary()
+	if summary.TotalEvents != 0 || summary.EventsByType["click"] != 0 {
+		t.Fatalf("resumen global = %+v; un Save fallido no debe contarse", summary)
+	}
+	tenant := svc.GetSummaryForTenant("acme")
+	if tenant.TotalEvents != 0 || tenant.EventsByType["click"] != 0 {
+		t.Fatalf("resumen del tenant = %+v; un Save fallido no debe contarse", tenant)
 	}
 }
 

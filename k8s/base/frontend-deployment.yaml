@@ -35,7 +35,7 @@ spec:
               app: analytics-frontend
       containers:
         - name: frontend
-          image: ghcr.io/arierutemplar/analytics-dashboard@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          image: ghcr.io/arierutemplar/analytics-dashboard:REPLACE_WITH_RELEASE_SHA256_DIGEST
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

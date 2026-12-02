@@ -26,7 +26,7 @@ func TestRedisRateLimitSharedAndUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = a.client.Del(ctx, prefix+":ratelimit:192.0.2.1").Err()
+		_ = a.client.Del(ctx, prefix+":ratelimit:ip:192.0.2.1").Err()
 		_ = a.Close()
 		_ = b.Close()
 	})

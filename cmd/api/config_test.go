@@ -2,6 +2,28 @@ package main
 
 import "testing"
 
+func TestNonDevelopmentRequiresAuth(t *testing.T) {
+	t.Setenv("APP_ENV", "staging")
+	t.Setenv("ENVIRONMENT", "staging")
+	for _, name := range []string{"API_KEY", "TENANT_API_KEYS", "OIDC_ISSUER"} {
+		t.Setenv(name, "")
+		t.Setenv(name+"_FILE", "")
+	}
+	if err := loadConfiguration(); err == nil {
+		t.Fatal("staging without credentials was accepted")
+	}
+
+	t.Setenv("APP_ENV", "development")
+	if err := loadConfiguration(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APP_ENV", "staging")
+	t.Setenv("TENANT_API_KEYS", "key:acme")
+	if err := loadConfiguration(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestProductionConfiguration(t *testing.T) {
 	values := map[string]string{
 		"ENVIRONMENT":          "production",

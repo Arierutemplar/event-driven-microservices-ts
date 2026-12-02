@@ -101,6 +101,7 @@ type adminAuditState struct {
 	actor         string
 	role          AdminRole
 	authenticated bool
+	failedAction  bool
 	resource      string
 	selection     string
 	selected      int
@@ -114,6 +115,13 @@ type adminAuditState struct {
 func SetAdminAuditResource(ctx context.Context, resource string) {
 	if state, ok := ctx.Value(adminAuditKey{}).(*adminAuditState); ok {
 		state.resource = resource
+	}
+}
+
+// SetAdminAuditFailure records failures after a streaming response has started.
+func SetAdminAuditFailure(ctx context.Context) {
+	if state, ok := ctx.Value(adminAuditKey{}).(*adminAuditState); ok {
+		state.failedAction = true
 	}
 }
 
@@ -167,7 +175,7 @@ func (a *AdminAuth) Audit(action, resource string, next http.HandlerFunc) http.H
 			result := "success"
 			if status == http.StatusMultiStatus {
 				result = "partial"
-			} else if status >= 400 {
+			} else if status >= 400 || state.failedAction {
 				result = "failure"
 			}
 			a.audit.InfoContext(ctx, "admin_audit",

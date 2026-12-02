@@ -43,7 +43,8 @@ paths:
         "202": {description: Event accepted}
         "400": {description: Invalid event}
         "401": {description: Missing or invalid API key}
-        "403": {description: Tenant mismatch}
+        "403": {description: Tenant mismatch or ingestion blocked}
+        "413": {description: Payload exceeds the configured tenant limit}
         "429": {description: Rate limited}
         "503": {description: Queue unavailable or queue full}
   /api/events/history:
@@ -76,6 +77,76 @@ paths:
       responses:
         "200": {description: Metrics for the authorized tenant}
         "401": {description: Missing or invalid API key}
+  /metrics:
+    get:
+      summary: Prometheus metrics on the internal listener
+      description: Served by METRICS_ADDR (default :9091), not by the public API port and not behind API_KEY.
+      servers:
+        - url: http://localhost:9091
+      responses:
+        "200": {description: Prometheus text exposition}
+  /api/admin/tenant-block:
+    post:
+      summary: Block new tenant ingestion
+      description: Requires global admin and TENANT_GOVERNANCE_ENABLED on all replicas. Existing queued or stored data is not deleted.
+      security:
+        - AdminBearer: []
+        - LegacyAdminKey: []
+      parameters:
+        - in: query
+          name: tenant_id
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'}
+      responses:
+        "200": {description: Tenant ingestion is blocked}
+        "400": {description: Invalid tenant}
+        "401": {description: Missing or invalid administrative credentials}
+        "403": {description: Requires admin role}
+        "429": {description: Administrative rate limit exceeded}
+        "503": {description: Tenant governance or PostgreSQL unavailable}
+  /api/admin/tenant-reactivate:
+    post:
+      summary: Reactivate tenant ingestion
+      description: Requires global admin and TENANT_GOVERNANCE_ENABLED on all replicas.
+      security:
+        - AdminBearer: []
+        - LegacyAdminKey: []
+      parameters:
+        - in: query
+          name: tenant_id
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'}
+      responses:
+        "200": {description: Tenant ingestion is reactivated}
+        "400": {description: Invalid tenant}
+        "401": {description: Missing or invalid administrative credentials}
+        "403": {description: Requires admin role}
+        "429": {description: Administrative rate limit exceeded}
+        "503": {description: Tenant governance or PostgreSQL unavailable}
+  /api/admin/tenant-export:
+    get:
+      summary: Export a PostgreSQL tenant snapshot
+      description: Requires global admin. Streams NDJSON event records followed by a complete manifest with count and SHA-256 of event lines including newlines. Without the complete manifest the export failed or was truncated. Does not export NATS, Redis, S3 or backups.
+      security:
+        - AdminBearer: []
+        - LegacyAdminKey: []
+      parameters:
+        - in: query
+          name: tenant_id
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'}
+      responses:
+        "200":
+          description: NDJSON stream; an error line or missing completion manifest indicates failure, even when HTTP status is 200.
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+        "400": {description: Invalid tenant}
+        "401": {description: Missing or invalid administrative credentials}
+        "403": {description: Requires admin role}
+        "429": {description: Administrative rate limit exceeded}
+        "500": {description: Export failed before the stream began}
+        "503": {description: Administrative authentication or PostgreSQL unavailable}
   /api/dlq:
     get:
       summary: Inspect the global dead-letter queue

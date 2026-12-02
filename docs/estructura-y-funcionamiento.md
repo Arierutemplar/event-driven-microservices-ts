@@ -291,7 +291,7 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
   versiones, respectivamente.
 - `.golangci.yml`: configuración de lint de Go.
 - `go.mod` y `go.sum`: dependencias y checksums del backend Go.
-- `prometheus.yml`: scrape del backend y conexión opcional con Alertmanager.
+- `prometheus.yml`: scrape de `backend:9091/metrics` (listener interno, sin API key) y conexión opcional con Alertmanager.
 - `prometheus-rules.yml` y `prometheus-rules.test.yml`: reglas SLO/alertas y sus
   escenarios de prueba.
 - `alertmanager.example.yml`: ejemplo de enrutamiento de alertas; requiere configurar

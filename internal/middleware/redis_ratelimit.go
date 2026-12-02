@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"strconv"
 
 	"github.com/Arierutemplar/event-driven-microservices-ts/internal/transport"
 	"github.com/redis/go-redis/v9"
@@ -14,6 +12,7 @@ import (
 
 type RequestLimiter interface {
 	Limit(http.HandlerFunc) http.HandlerFunc
+	LimitIngest(authEnabled bool) func(http.HandlerFunc) http.HandlerFunc
 }
 
 type RedisRateLimiter struct {
@@ -72,21 +71,35 @@ func (l *RedisRateLimiter) allow(ctx context.Context, ip string) (bool, error) {
 
 func (l *RedisRateLimiter) Limit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
-		}
-		allowed, err := l.allow(r.Context(), ip)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "rate limiter no disponible", "error", err)
-			http.Error(w, "Limitador no disponible", http.StatusServiceUnavailable)
-			return
-		}
-		if !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(1))
-			http.Error(w, "Demasiadas peticiones", http.StatusTooManyRequests)
-			return
-		}
-		next(w, r)
+		l.serve(next, w, r, "ip:"+clientIP(r))
 	}
+}
+
+// LimitIngest aplica la cuota al tenant autenticado. Sin autenticación solo se
+// permite el fallback por IP, y únicamente en development/local.
+func (l *RedisRateLimiter) LimitIngest(authEnabled bool) func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			key, ok := ingestLimitKey(r, authEnabled)
+			if !ok {
+				http.Error(w, "autenticación requerida", http.StatusUnauthorized)
+				return
+			}
+			l.serve(next, w, r, key)
+		}
+	}
+}
+
+func (l *RedisRateLimiter) serve(next http.HandlerFunc, w http.ResponseWriter, r *http.Request, key string) {
+	allowed, err := l.allow(r.Context(), key)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "rate limiter no disponible", "error", err)
+		http.Error(w, "Limitador no disponible", http.StatusServiceUnavailable)
+		return
+	}
+	if !allowed {
+		rejectRate(w)
+		return
+	}
+	next(w, r)
 }

@@ -27,12 +27,18 @@ const (
 
 // AnalyticsHandler expone la ingesta, el historial y el resumen de métricas.
 type AnalyticsHandler struct {
-	service *usecase.AnalyticsService
+	service       *usecase.AnalyticsService
+	payloadLimits map[string]int
 }
 
 // NewAnalyticsHandler crea el handler sobre el servicio de analíticas.
 func NewAnalyticsHandler(service *usecase.AnalyticsService) *AnalyticsHandler {
 	return &AnalyticsHandler{service: service}
+}
+
+func (h *AnalyticsHandler) WithPayloadLimits(limits map[string]int) *AnalyticsHandler {
+	h.payloadLimits = limits
+	return h
 }
 
 // HandleIngest procesa la llegada de nuevos eventos de analíticas (POST)
@@ -65,6 +71,10 @@ func (h *AnalyticsHandler) HandleIngest(w http.ResponseWriter, r *http.Request) 
 	}
 	// El tenant lo decide la autenticación, nunca el cuerpo de la petición
 	event.TenantID = middleware.TenantFromContext(r.Context())
+	if limit, ok := h.payloadLimits[event.TenantID]; ok && len(event.Payload) > limit {
+		writeError(w, http.StatusRequestEntityTooLarge, "tenant_payload_limit", "Payload excede el límite del tenant", nil)
+		return
+	}
 
 	// Ingesta asíncrona mediante el canal concurrente
 	if err := h.service.IngestEventContext(r.Context(), event); err != nil {

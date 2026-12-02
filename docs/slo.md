@@ -89,10 +89,11 @@ En producción:
    Configura horarios, acknowledgement, escalado y canal alternativo en el proveedor
    siguiendo [respuesta a incidentes](./runbooks/incident-response.md). Las rutas de
    ejemplo no hacen paging mientras los receptores sigan vacíos.
-4. Con Prometheus Operator, carga las reglas como `PrometheusRule` y la configuración
+4. El scrape de `analytics-backend` usa `backend:9091/metrics` (`METRICS_ADDR`). Ese listener no exige `API_KEY`. En Kubernetes el puerto `9091` solo se abre hacia el namespace `monitoring`.
+5. Con Prometheus Operator, carga las reglas como `PrometheusRule` y la configuración
    como `AlertmanagerConfig`; sin él, ajusta `alerting.alertmanagers` en
    `prometheus.yml` al Service real.
-5. Valida la copia con `amtool check-config` y `amtool config routes test`. Prueba el
+6. Valida la copia con `amtool check-config` y `amtool config routes test`. Prueba el
    circuito completo en un entorno autorizado con una alerta sintética:
 
    ```bash

@@ -21,7 +21,7 @@ func TestRedriveWriteDeadlineThroughMiddleware(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint := admin.Audit("dlq.redrive", "/api/dlq/redrive", admin.Authorize(middleware.RoleOperator,
-		redriveWriteDeadline(func(w http.ResponseWriter, _ *http.Request) {
+		adminLongWriteDeadline(func(w http.ResponseWriter, _ *http.Request) {
 			time.Sleep(150 * time.Millisecond)
 			w.WriteHeader(http.StatusNoContent)
 		})))
