@@ -12,8 +12,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./c
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dlqctl ./cmd/dlqctl
 
 FROM alpine:3.24
-RUN apk add --no-cache ca-certificates
-RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
+# Actualiza la base y añade certificados en una sola capa, sin caché de apk.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates \
+ && addgroup -S -g 10001 app \
+ && adduser -S -u 10001 -G app app
 COPY --from=build /out/api /usr/local/bin/api
 COPY --from=build /out/dlqctl /usr/local/bin/dlqctl
 
