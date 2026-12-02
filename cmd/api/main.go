@@ -439,6 +439,16 @@ func run() error {
 	}
 	http.HandleFunc("/api/events", observability.Instrument("/api/events", tenantAuth.Ingest(limiter.LimitIngest(tenantAuth.Enabled())(ingest))))
 	http.HandleFunc("/api/events/history", observability.Instrument("/api/events/history", tenantAuth.Read(analyticsHandler.HandleHistory)))
+	http.HandleFunc("/api/analytics/query", observability.Instrument("/api/analytics/query", tenantAuth.Read(analyticsHandler.HandleQuery)))
+	lakeReader, err := newLakeReader()
+	if err != nil {
+		return fmt.Errorf("data lake: %w", err)
+	}
+	var lakeSvc *usecase.LakeService
+	if lakeReader != nil {
+		lakeSvc = usecase.NewLakeService(lakeReader)
+	}
+	http.HandleFunc("/api/analytics/lake", observability.Instrument("/api/analytics/lake", tenantAuth.Read(handler.NewLakeHandler(lakeSvc).Handle)))
 	http.HandleFunc("/api/metrics", observability.Instrument("/api/metrics", tenantAuth.Read(analyticsHandler.HandleSummary)))
 	// Operaciones de DLQ: OIDC/RBAC o compatibilidad explícita con API_KEY.
 	var dlqMgr domain.DLQManager

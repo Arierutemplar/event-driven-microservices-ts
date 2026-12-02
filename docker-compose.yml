@@ -156,6 +156,8 @@ services:
       S3_TLS_CERT_FILE: ${S3_TLS_CERT_FILE:-}
       S3_TLS_KEY_FILE: ${S3_TLS_KEY_FILE:-}
       S3_PREFIX: ${S3_PREFIX:-}
+      # Caducidad de los Parquet del bucket local. 0 desactiva la política.
+      S3_LIFECYCLE_DAYS: ${S3_LIFECYCLE_DAYS:-90}
       EXPORT_INTERVAL: ${EXPORT_INTERVAL:-5m}
       EXPORT_BATCH_SIZE: ${EXPORT_BATCH_SIZE:-50000}
       EXPORT_LAG: ${EXPORT_LAG:-30s}

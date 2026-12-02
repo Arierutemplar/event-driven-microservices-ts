@@ -35,11 +35,28 @@ var (
 
 	typesMu    sync.Mutex
 	knownTypes = make(map[string]struct{})
+
+	schemaRejected = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "analytics",
+		Name:      "schema_rejected_total",
+		Help:      "Eventos rechazados por el registro de schema_version.",
+	}, []string{"event_type", "schema_version", "reason"})
 )
 
 // RecordEventIngested incrementa el contador de eventos ingeridos para el tipo dado.
 func RecordEventIngested(eventType string) {
 	eventsIngested.WithLabelValues(eventTypeLabel(eventType)).Inc()
+}
+
+// SchemaRejected cuenta un 422 del registro de esquemas. La versión se colapsa fuera de v1.
+func SchemaRejected(eventType, version, reason string) {
+	if version != "v1" {
+		version = "other"
+	}
+	if reason == "" {
+		reason = "invalid_payload"
+	}
+	schemaRejected.WithLabelValues(eventTypeLabel(eventType), version, reason).Inc()
 }
 
 func eventTypeLabel(t string) string {

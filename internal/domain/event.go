@@ -11,9 +11,10 @@ type Event struct {
 	EventType string `json:"event_type"` // ej: "click", "page_view", "purchase"
 	UserID    string `json:"user_id"`
 	// TenantID lo fija el servidor a partir de la autenticación; el valor enviado en el cuerpo se ignora.
-	TenantID  string          `json:"tenant_id"`
-	Payload   json.RawMessage `json:"payload,omitempty"` // string, objeto, array o cualquier JSON válido
-	Timestamp time.Time       `json:"timestamp"`
+	TenantID      string          `json:"tenant_id"`
+	Payload       json.RawMessage `json:"payload,omitempty"` // string, objeto, array o cualquier JSON válido
+	Timestamp     time.Time       `json:"timestamp"`
+	SchemaVersion string          `json:"schema_version,omitempty"`
 
 	// MessageID identifica el mensaje en el broker; permite insertar de forma
 	// idempotente ante redeliveries. No forma parte del contrato JSON.

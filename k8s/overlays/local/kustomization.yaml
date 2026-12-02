@@ -101,11 +101,11 @@ patches:
       metadata:
         name: analytics-frontend
   - target:
-      kind: HorizontalPodAutoscaler
+      kind: ScaledObject
       name: analytics-backend
     patch: |-
       $patch: delete
-      apiVersion: autoscaling/v2
-      kind: HorizontalPodAutoscaler
+      apiVersion: keda.sh/v1alpha1
+      kind: ScaledObject
       metadata:
         name: analytics-backend

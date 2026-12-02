@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/Arierutemplar/event-driven-microservices-ts/internal/transport"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/minio/minio-go/v7/pkg/lifecycle"
 )
 
 // ObjectStore es el destino del exportador (S3 o MinIO).
@@ -85,11 +88,63 @@ func (s *S3Store) EnsureBucket(ctx context.Context) error {
 	return nil
 }
 
+// parquetLifecycle expira objetos del prefijo exportado. days <= 0 no genera regla.
+func parquetLifecycle(days int, prefix string) *lifecycle.Configuration {
+	if days <= 0 {
+		return nil
+	}
+	filter := lifecycle.Filter{Prefix: prefix}
+	if prefix != "" && !strings.HasSuffix(prefix, "/") {
+		filter.Prefix = prefix + "/"
+	}
+	cfg := lifecycle.NewConfiguration()
+	cfg.Rules = []lifecycle.Rule{{
+		ID:         "expire-exported-parquet",
+		Status:     "Enabled",
+		Expiration: lifecycle.Expiration{Days: lifecycle.ExpirationDays(days)},
+		RuleFilter: filter,
+	}}
+	return cfg
+}
+
+// EnsureLifecycle aplica la caducidad del prefijo exportado. days <= 0 no cambia el bucket.
+func (s *S3Store) EnsureLifecycle(ctx context.Context, days int, prefix string) error {
+	cfg := parquetLifecycle(days, prefix)
+	if cfg == nil {
+		return nil
+	}
+	return classifyS3(s.client.SetBucketLifecycle(ctx, s.cfg.Bucket, cfg))
+}
+
 func (s *S3Store) Put(ctx context.Context, key string, data []byte) error {
 	_, err := s.client.PutObject(ctx, s.cfg.Bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
 		ContentType: "application/vnd.apache.parquet",
 	})
 	return classifyS3(err)
+}
+
+func (s *S3Store) ListKeys(ctx context.Context, prefix string) ([]string, error) {
+	var keys []string
+	for object := range s.client.ListObjects(ctx, s.cfg.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if object.Err != nil {
+			return nil, classifyS3(object.Err)
+		}
+		keys = append(keys, object.Key)
+	}
+	return keys, nil
+}
+
+func (s *S3Store) Get(ctx context.Context, key string) ([]byte, error) {
+	obj, err := s.client.GetObject(ctx, s.cfg.Bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, classifyS3(err)
+	}
+	defer func() { _ = obj.Close() }()
+	data, err := io.ReadAll(obj)
+	if err != nil {
+		return nil, classifyS3(err)
+	}
+	return data, nil
 }
 
 // classifyS3 separa los errores que reintentar no arregla (credenciales, bucket, petición inválida)

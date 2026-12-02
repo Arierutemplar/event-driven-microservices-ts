@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -78,6 +79,12 @@ func (h *AnalyticsHandler) HandleIngest(w http.ResponseWriter, r *http.Request) 
 
 	// Ingesta asíncrona mediante el canal concurrente
 	if err := h.service.IngestEventContext(r.Context(), event); err != nil {
+		var schemaErr *domain.SchemaError
+		if errors.As(err, &schemaErr) {
+			observability.SchemaRejected(schemaErr.EventType, schemaErr.Version, schemaErr.Reason)
+			writeError(w, http.StatusUnprocessableEntity, "invalid_schema", schemaErr.Error(), nil)
+			return
+		}
 		slog.ErrorContext(r.Context(), "ingesta fallida", "request_id", middleware.RequestIDFromContext(r.Context()), "error", err)
 		http.Error(w, "Servicio de ingesta no disponible", http.StatusServiceUnavailable)
 		return

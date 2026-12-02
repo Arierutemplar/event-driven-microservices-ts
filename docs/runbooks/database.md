@@ -27,8 +27,10 @@ La transacción bloquea el estado de exportación y solo elimina filas con `id <
 del watermark confirmado de Parquet. Nunca purga el lote pendiente ni filas posteriores.
 Sin exportador configurado, el watermark no avanza automáticamente y no se liberará
 espacio nuevo; no lo avances manualmente para forzar la purga. Un watermark no prueba
-que los objetos sigan existiendo: protege también la retención del bucket y valida los
-respaldos. La purga no borra objetos S3, colas, cachés ni respaldos.
+que los objetos sigan existiendo: protege también la retención del bucket
+(`S3_LIFECYCLE_DAYS`, ver `data-lifecycle.md`) y valida los respaldos. La purga no
+borra objetos S3, colas, cachés ni respaldos. El particionado por mes y el registro
+de `schema_version` están en ese mismo runbook.
 
 ## Exportación y privacidad
 

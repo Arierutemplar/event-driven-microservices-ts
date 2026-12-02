@@ -50,6 +50,7 @@ func startExporter(ctx context.Context, repo io.Closer) (<-chan struct{}, error)
 		Lag:           envDuration("EXPORT_LAG", 30*time.Second),
 		BatchSize:     envInt("EXPORT_BATCH_SIZE", 50000),
 		Prefix:        os.Getenv("S3_PREFIX"),
+		LifecycleDays: envInt("S3_LIFECYCLE_DAYS", 0),
 		UploadTimeout: envDuration("EXPORT_UPLOAD_TIMEOUT", 30*time.Second),
 		Retry: export.RetryPolicy{
 			MaxAttempts: envInt("EXPORT_RETRY_ATTEMPTS", 5),
@@ -65,4 +66,42 @@ func startExporter(ctx context.Context, repo io.Closer) (<-chan struct{}, error)
 		exp.Run(ctx)
 	}()
 	return done, nil
+}
+
+// newLakeReader abre el data lake en S3/MinIO o, si no hay endpoint, en LAKE_DIR.
+// nil sin error deja el endpoint en 503.
+func newLakeReader() (*export.Lake, error) {
+	prefix := os.Getenv("S3_PREFIX")
+	if endpoint := os.Getenv("S3_ENDPOINT"); endpoint != "" {
+		useSSL, err := strconv.ParseBool(envString("S3_USE_SSL", "false"))
+		if err != nil {
+			return nil, fmt.Errorf("S3_USE_SSL inválido: %w", err)
+		}
+		store, err := export.NewS3Store(export.S3Config{
+			Endpoint:    endpoint,
+			AccessKey:   os.Getenv("S3_ACCESS_KEY"),
+			SecretKey:   os.Getenv("S3_SECRET_KEY"),
+			Bucket:      envString("S3_BUCKET", "analytics-lake"),
+			Region:      envString("S3_REGION", "us-east-1"),
+			UseSSL:      useSSL,
+			TLSCAFile:   os.Getenv("S3_TLS_CA_FILE"),
+			TLSCertFile: os.Getenv("S3_TLS_CERT_FILE"),
+			TLSKeyFile:  os.Getenv("S3_TLS_KEY_FILE"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("lectura del data lake en S3", "endpoint", endpoint, "prefix", prefix)
+		return export.NewLake(store, prefix), nil
+	}
+	if dir := os.Getenv("LAKE_DIR"); dir != "" {
+		store, err := export.NewDirStore(dir)
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("lectura del data lake en disco", "dir", dir, "prefix", prefix)
+		return export.NewLake(store, prefix), nil
+	}
+	slog.Info("S3_ENDPOINT y LAKE_DIR vacíos: GET /api/analytics/lake responde 503")
+	return nil, nil
 }

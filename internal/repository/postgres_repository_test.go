@@ -134,4 +134,15 @@ func TestPostgresTenantIsolation(t *testing.T) {
 	if got["acme"] != 1 || got["globex"] != 1 || got["default"] != 1 || len(got) != 3 {
 		t.Fatalf("filas por tenant = %v, quería acme:1 globex:1 default:1", got)
 	}
+
+	buckets, err := r.QueryAnalytics(ctx, domain.AnalyticsQuery{
+		TenantID: "acme", From: ts.Add(-time.Minute), To: ts.Add(time.Minute),
+		Interval: domain.IntervalMinute, EventType: "tenantcheck",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(buckets) != 1 || buckets[0].Count != 1 || buckets[0].EventType != "tenantcheck" {
+		t.Fatalf("consulta = %+v", buckets)
+	}
 }

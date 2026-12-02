@@ -145,6 +145,9 @@ func (s *AnalyticsService) IngestEventContext(parent context.Context, e domain.E
 	if e.TenantID == "" {
 		e.TenantID = domain.DefaultTenant
 	}
+	if err := e.Prepare(); err != nil {
+		return err
+	}
 
 	if s.publisher != nil {
 		ctx, cancel := context.WithTimeout(parent, publishTimeout)
@@ -343,6 +346,15 @@ func (s *AnalyticsService) GetSummaryForTenant(tenantID string) domain.MetricSum
 		source = domain.MetricSummary{EventsByType: make(map[string]int64)}
 	}
 	return copyMetricSummary(source)
+}
+
+// QueryAnalytics ejecuta la consulta del almacén caliente, siempre con el tenant ya resuelto.
+func (s *AnalyticsService) QueryAnalytics(ctx context.Context, q domain.AnalyticsQuery) ([]domain.AnalyticsBucket, error) {
+	querier, ok := s.repo.(domain.AnalyticsQuerier)
+	if !ok {
+		return nil, fmt.Errorf("analytics: el repositorio no admite consulta analítica")
+	}
+	return querier.QueryAnalytics(ctx, q)
 }
 
 func copyMetricSummary(source domain.MetricSummary) domain.MetricSummary {

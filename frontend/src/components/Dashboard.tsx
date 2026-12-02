@@ -9,6 +9,7 @@ import EventFeed from "./EventFeed";
 import EventTypeChart from "./EventTypeChart";
 import HealthIndicator from "./HealthIndicator";
 import IngestPanel from "./IngestPanel";
+import QueryPanel from "./QueryPanel";
 import Sparkline from "./Sparkline";
 import TrafficSimulator from "./TrafficSimulator";
 
@@ -75,6 +76,7 @@ export default function Dashboard({ url = WS_URL }: DashboardProps) {
         />
 
         <IngestPanel {...ingest} locked={sim.active !== null} />
+        <QueryPanel />
       </div>
     </div>
   );

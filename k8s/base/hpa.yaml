@@ -1,5 +1,5 @@
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
 metadata:
   name: analytics-backend
   namespace: analytics
@@ -8,12 +8,22 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: analytics-backend
-  minReplicas: 2
-  maxReplicas: 10
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
+  minReplicaCount: 2
+  maxReplicaCount: 10
+  pollingInterval: 30
+  cooldownPeriod: 120
+  fallback:
+    failureThreshold: 3
+    replicas: 2
+  triggers:
+    # Profundidad de JetStream. desiredReplicas = ceil(pending / threshold).
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc.cluster.local:9090
+        metricName: analytics_nats_pending_messages
+        query: max(analytics_nats_pending_messages)
+        threshold: "1000"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "70"

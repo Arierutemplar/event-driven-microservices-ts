@@ -97,10 +97,13 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
 │   │   ├── event.go
 │   │   ├── event_test.go
 │   │   ├── export.go
+│   │   ├── query.go
 │   │   └── repository.go
 │   ├── export/
+│   │   ├── dir.go
 │   │   ├── exporter.go
 │   │   ├── exporter_test.go
+│   │   ├── lake.go
 │   │   ├── parquet.go
 │   │   ├── retry.go
 │   │   └── s3.go
@@ -109,6 +112,8 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
 │   │   ├── analytics_handler_test.go
 │   │   ├── dlq_handler.go
 │   │   ├── dlq_handler_test.go
+│   │   ├── lake_handler.go
+│   │   ├── query_handler.go
 │   │   ├── websocket.go
 │   │   └── websocket_test.go
 │   ├── integration/
@@ -256,9 +261,14 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
 6. El backend actualiza los resúmenes (Redis si está configurado) y los difunde a
    clientes del dashboard por WebSocket.
 7. El exportador lee registros de PostgreSQL, genera archivos Parquet y los almacena
-   en S3/MinIO con reintentos y estado de progreso.
-8. Prometheus recolecta métricas; Grafana presenta dashboards. OpenTelemetry puede
-   enviar trazas a un collector OTLP.
+   en S3/MinIO con reintentos y estado de progreso. `S3_LIFECYCLE_DAYS` puede caducar
+   esos objetos. `schema_version` (por defecto `v1`) se valida antes de aceptarlos.
+8. `GET /api/analytics/query` agrega el almacén caliente por tenant, rango, tipo e
+   intervalo. `GET /api/analytics/lake` lee esos Parquet (S3/MinIO o `LAKE_DIR`) cuando
+   el histórico ya salió de PostgreSQL. El tenant sale de la autenticación.
+9. Prometheus recolecta métricas; Grafana presenta dashboards. OpenTelemetry puede
+   enviar trazas a un collector OTLP. En Kubernetes, KEDA escala el backend por la
+   profundidad de JetStream y por CPU.
 
 ### Componentes y responsabilidades
 
@@ -272,7 +282,7 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
 | `internal/queue` | Publicación/consumo JetStream, ACK/NACK, reintentos, DLQ y operaciones administrativas. |
 | `internal/repository` | Persistencia PostgreSQL o memoria, migraciones, protección con breaker y lectura para exportación. |
 | `internal/distributed` y `internal/transport` | Estado y rate limiting compartidos mediante Redis, además de configuración de TLS. |
-| `internal/export` | Lectura, generación Parquet, subida a S3 y política de reintentos. |
+| `internal/export` | Lectura y generación Parquet, subida a S3 y política de reintentos. |
 | `internal/observability` | Métricas Prometheus e instrumentación de trazas. |
 | `frontend` | Dashboard React para visualizar datos en vivo, eventos, conectividad, estado de salud e ingesta de prueba. |
 
@@ -353,8 +363,9 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
 - `internal/observability/tracing.go`: configuración de trazas OpenTelemetry/OTLP
   y propagación de contexto.
 - `internal/export/exporter.go`: coordinación de la exportación y watermark.
-- `internal/export/parquet.go`: serialización de registros a Parquet.
-- `internal/export/s3.go`: cliente y operaciones sobre S3-compatible.
+- `internal/export/parquet.go`: serialización y lectura de registros Parquet en Go puro.
+- `internal/export/lake.go`: consulta de objetos ya exportados por tenant, rango y tipo.
+- `internal/export/s3.go`: cliente y operaciones sobre S3-compatible, incluida la lectura.
 - `internal/export/retry.go`: política de reintentos de exportación.
 - `internal/export/*_test.go`, `internal/repository/*_test.go`,
   `internal/usecase/*_test.go`, `internal/resilience/*_test.go`,
@@ -375,7 +386,8 @@ dependencias instaladas (`node_modules`), artefactos generados y cachés.
 - `frontend/src/config.test.ts`: comprueba que la configuración runtime prevalezca
   y que los valores predeterminados sigan funcionando.
 - `frontend/src/index.css`: estilos globales.
-- `components/Dashboard.tsx`: compone la vista principal.
+- `components/Dashboard.tsx`: compone la vista principal, incluida la consulta por rango.
+- `components/QueryPanel.tsx` y `lib/analyticsQuery.ts`: formulario de rango, tipo e intervalo contra `GET /api/analytics/query`.
 - `components/ConnectionBadge.tsx`, `HealthIndicator.tsx` y `Sparkline.tsx`:
   estado de conexión, salud y mini-gráficas.
 - `components/EventFeed.tsx` y `EventTypeChart.tsx`: eventos recientes y distribución

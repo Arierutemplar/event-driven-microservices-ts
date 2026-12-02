@@ -49,6 +49,14 @@ func (r *BreakerRepository) GetHistory(ctx context.Context, limit int) ([]*domai
 	return r.next.GetHistory(ctx, limit)
 }
 
+func (r *BreakerRepository) QueryAnalytics(ctx context.Context, q domain.AnalyticsQuery) ([]domain.AnalyticsBucket, error) {
+	querier, ok := r.next.(domain.AnalyticsQuerier)
+	if !ok {
+		return nil, errors.New("repository: consulta analítica no soportada")
+	}
+	return querier.QueryAnalytics(ctx, q)
+}
+
 func (r *BreakerRepository) GetHistoryForTenant(ctx context.Context, tenantID string, limit int) ([]*domain.Event, error) {
 	if scoped, ok := r.next.(domain.TenantHistoryRepository); ok {
 		return scoped.GetHistoryForTenant(ctx, tenantID, limit)

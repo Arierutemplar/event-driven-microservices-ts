@@ -250,6 +250,9 @@ func decode(msg jetstream.Msg) (*domain.Event, error) {
 	if e.TenantID == "" {
 		e.TenantID = domain.DefaultTenant
 	}
+	if err := e.Prepare(); err != nil {
+		return nil, err
+	}
 	return &e, nil
 }
 

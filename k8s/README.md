@@ -20,6 +20,14 @@ summary prints both immutable digests. The manifests ship
 is still under `k8s/`. Replace it with `digest: sha256:<64 hex>` from that job
 before applying `overlays/production-example`.
 
+## Escala por profundidad de cola
+
+`base/hpa.yaml` es un ScaledObject de KEDA. Escala `analytics-backend` por
+`max(analytics_nats_pending_messages)` (1000 mensajes por réplica deseada) y, además,
+por CPU al 70 %. Hace falta KEDA y un Prometheus en el namespace `monitoring` que
+scrapee el puerto 9091. El overlay local elimina ese objeto. No añadas un segundo HPA
+sobre el mismo Deployment. El procedimiento está en `docs/runbooks/data-lifecycle.md`.
+
 ## Frontend y configuración runtime
 
 `base/` contiene `analytics-frontend` (Deployment/Service), su PDB y su NetworkPolicy.

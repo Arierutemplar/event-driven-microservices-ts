@@ -32,6 +32,7 @@ type Config struct {
 	Lag           time.Duration // antigüedad mínima de una fila para exportarla (30s)
 	BatchSize     int           // filas por lote; alcanzarlo dispara un volcado inmediato (50000)
 	Prefix        string        // prefijo de las claves, p. ej. "events" (vacío = raíz del bucket)
+	LifecycleDays int           // caducidad del bucket en días; 0 no cambia el lifecycle
 	UploadTimeout time.Duration // límite por intento de subida (30s)
 	Retry         RetryPolicy
 }
@@ -224,7 +225,19 @@ func (e *Exporter) ensureBucket(ctx context.Context) error {
 	err := e.cfg.Retry.Do(ctx, func(c context.Context) error {
 		c, cancel := context.WithTimeout(c, e.cfg.UploadTimeout)
 		defer cancel()
-		return e.store.EnsureBucket(c)
+		if err := e.store.EnsureBucket(c); err != nil {
+			return err
+		}
+		if e.cfg.LifecycleDays <= 0 {
+			return nil
+		}
+		lifecycleStore, ok := e.store.(interface {
+			EnsureLifecycle(context.Context, int, string) error
+		})
+		if !ok {
+			return nil
+		}
+		return lifecycleStore.EnsureLifecycle(c, e.cfg.LifecycleDays, e.cfg.Prefix)
 	}, e.logRetry("bucket"))
 	if err != nil && IsPermanent(err) {
 		// Sin permiso para listar/crear el bucket no implica que no se pueda escribir: se intenta igual
