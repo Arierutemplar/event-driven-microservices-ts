@@ -99,7 +99,7 @@ func (c *adminClient) request(ctx context.Context, method, path string, query ur
 	}
 	defer resp.Body.Close()
 	success := resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusMultiStatus
-	if !success && !(resp.StatusCode == http.StatusInternalServerError && path == "/api/dlq/redrive") {
+	if !success && (resp.StatusCode != http.StatusInternalServerError || path != "/api/dlq/redrive") {
 		return fmt.Errorf("API administrativa respondió HTTP %d (%s)", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	const maxResponse = 16 << 20

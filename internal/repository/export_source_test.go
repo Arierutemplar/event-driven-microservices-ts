@@ -43,9 +43,12 @@ func TestPostgresExportSource(t *testing.T) {
 	if _, err := repo.pool.Exec(ctx, `INSERT INTO events (event_id, tenant_id) VALUES ('nullpayload', $1)`, tenant); err != nil {
 		t.Fatal(err)
 	}
-	var maxID int64
-	_ = repo.pool.QueryRow(ctx, `SELECT max(id) FROM events WHERE tenant_id=$1`, tenant).Scan(&maxID)
-	base := maxID - 6 // las 6 filas son consecutivas salvo concurrencia ajena: se filtra por tenant abajo
+	var minID, maxID int64
+	if err := repo.pool.QueryRow(ctx, `SELECT min(id), max(id) FROM events WHERE tenant_id=$1`, tenant).Scan(&minID, &maxID); err != nil {
+		t.Fatal(err)
+	}
+	// Otras pruebas insertan en la misma tabla, así que los id de este tenant no son consecutivos.
+	base := minID - 1
 
 	// Estado inicial controlado
 	if _, err := repo.pool.Exec(ctx, `UPDATE export_state SET last_id=$1, pending_to=NULL WHERE name='parquet'`, base); err != nil {

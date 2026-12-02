@@ -86,7 +86,7 @@ func TestPostgresRepository(t *testing.T) {
 	}
 	n := 0
 	for _, e := range all {
-		if e.EventType == "dupcheck" {
+		if e.EventType == "dupcheck" && strings.HasPrefix(e.ID, marker) {
 			n++
 		}
 	}

@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS events_partition_plan (
     applied_at  TIMESTAMPTZ
 );
 
-CREATE OR REPLACE FUNCTION ensure_events_month(month_start date) RETURNS void
+CREATE OR REPLACE FUNCTION ensure_events_month(target_month date) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
     part text;
@@ -52,19 +52,19 @@ BEGIN
         RAISE EXCEPTION 'events no está particionada; sigue docs/runbooks/data-lifecycle.md';
     END IF;
 
-    month_start := date_trunc('month', month_start)::date;
-    part := 'events_y' || to_char(month_start, 'YYYY') || 'm' || to_char(month_start, 'MM');
+    target_month := date_trunc('month', target_month)::date;
+    part := 'events_y' || to_char(target_month, 'YYYY') || 'm' || to_char(target_month, 'MM');
     IF to_regclass(part) IS NULL THEN
-        from_ts := month_start::timestamptz;
-        to_ts := (month_start + interval '1 month')::timestamptz;
+        from_ts := target_month::timestamptz;
+        to_ts := (target_month + interval '1 month')::timestamptz;
         EXECUTE format(
             'CREATE TABLE %I PARTITION OF events FOR VALUES FROM (%L) TO (%L)',
             part, from_ts, to_ts
         );
     END IF;
 
-    INSERT INTO events_partition_plan (month_start, relname, applied_at)
-    VALUES (month_start, part, now())
+    INSERT INTO events_partition_plan AS plan (month_start, relname, applied_at)
+    VALUES (target_month, part, now())
     ON CONFLICT (month_start) DO UPDATE
         SET relname = EXCLUDED.relname, applied_at = now();
 END
@@ -73,7 +73,7 @@ $$;
 DO $$
 DECLARE
     n bigint;
-    month_start date;
+    target_month date;
 BEGIN
     IF EXISTS (
         SELECT 1
@@ -116,11 +116,11 @@ BEGIN
     CREATE INDEX idx_events_tenant_id ON events (tenant_id, id);
     CREATE INDEX idx_events_tenant_type_timestamp ON events (tenant_id, event_type, created_at);
 
-    FOR month_start IN
+    FOR target_month IN
         SELECT (date_trunc('month', now()) + offs)::date
-        FROM (VALUES (interval '-1 month'), (interval '0'), (interval '1 month'), (interval '2 month')) AS v(offs)
+        FROM (VALUES (interval '-1 month'), (interval '0'), (interval '1 month'), (interval '2 month')) AS bounds(offs)
     LOOP
-        PERFORM ensure_events_month(month_start);
+        PERFORM ensure_events_month(target_month);
     END LOOP;
 END
 $$;
