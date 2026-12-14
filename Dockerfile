@@ -11,7 +11,7 @@ COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dlqctl ./cmd/dlqctl
 
-FROM alpine:3.24
+FROM alpine:3.25
 # Actualiza la base y añade certificados en una sola capa, sin caché de apk.
 RUN apk upgrade --no-cache \
  && apk add --no-cache ca-certificates \
